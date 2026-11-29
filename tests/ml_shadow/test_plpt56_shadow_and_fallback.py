@@ -9,23 +9,39 @@ import sqlite3
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
 
 from src.features.pre_t0_store import LeakageError, build_pre_t0_features
 from src.models.serving_router import (
     DEFAULT_SERVING_MODE,
     FALLBACK_SERVING_MODE,
     PREDICTIVE_SERVING_MODE,
+    get_active_scoring_mode,
     resolve_serving_route,
     route_queue_scoring,
 )
-from src.models.shadow_runner import SHADOW_SCORING_MODE, run_shadow_batch
+from src.models.shadow_runner import (
+    SHADOW_SCORING_MODE,
+    compute_shadow_rules_overlap,
+    ensure_shadow_score_table,
+    get_latest_batch_run,
+    get_shadow_summary,
+    log_batch_run,
+    run_shadow_batch,
+)
 from src.models.train_candidates import (
     MIN_G0_NEG,
     MIN_G0_POS,
     MIN_G0_TOTAL,
+    RefitForbiddenError,
     RegularizedLogisticRegressionModel,
     TabularPreprocessor,
+    TemporalPartitionError,
     filter_mature_training_rows,
+    get_registered_model,
+    list_registered_models,
+    partition_training_and_sealed_test,
+    register_candidate_model,
 )
 from tests.control_fixtures.fixtures_data import create_clean_db, make_cf_row
 

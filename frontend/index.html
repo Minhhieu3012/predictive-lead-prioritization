@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
@@ -26,8 +26,12 @@
         <label for="login-userid">Mã người dùng</label>
         <input id="login-userid" type="text" value="sales_01" />
       </div>
-      <button id="btn-login" type="button" class="btn-primary">Đăng nhập phiên làm việc</button>
-      <div id="login-msg" class="msg"></div>
+    </header>
+
+    <div id="action-message" class="message" role="status" aria-live="polite"></div>
+    <div id="stale-banner" class="stale-banner" role="alert"></div>
+    <div id="overload-banner" class="overload-banner" role="alert">
+      ⚠️ <strong>CẢNH BÁO QUÁ TẢI HÀNG ĐỢI (QUEUE OVERLOAD):</strong> Các mục Tier 0 bắt buộc hoặc quá hạn vượt quá sức chứa daily capacity K!
     </div>
 
     <!-- Giao diện Workspace chính -->
@@ -47,11 +51,20 @@
           <button id="btn-refresh" type="button" class="btn-secondary btn-sm">Làm mới</button>
           <button id="btn-logout" type="button" class="btn-secondary btn-sm">Đăng xuất</button>
         </div>
+        <span id="status-badge" class="badge">Đang tải...</span>
       </div>
 
-      <div class="banner-disclaimer">
-        <strong>Lưu ý phi nhân quả:</strong> Điểm ưu tiên chỉ mang tính hỗ trợ sắp xếp, không phải xác suất thắng đơn hay quan hệ nhân quả (tuyệt đối không hiểu là % tỷ lệ chốt đơn). Hệ thống không tự gửi email/gọi điện/tạo hợp đồng hay sửa CRM gốc.
-      </div>
+      <nav class="tabs" role="tablist" aria-label="Chế độ xem hồ sơ">
+        <button class="tab" id="tab-active" role="tab" aria-selected="true" aria-controls="queue-panel" data-view="Active">
+          Active Queue <span class="tab-count" id="count-active">—</span>
+        </button>
+        <button class="tab" id="tab-unscored" role="tab" aria-selected="false" aria-controls="queue-panel" data-view="Unscored">
+          Unscored Records <span class="tab-count" id="count-unscored">—</span>
+        </button>
+        <button class="tab" id="tab-quarantine" role="tab" aria-selected="false" aria-controls="queue-panel" data-view="Quarantine">
+          Quarantine Records <span class="tab-count" id="count-quarantine">—</span>
+        </button>
+      </nav>
 
       <div id="stale-banner" class="banner-hold"></div>
       <div id="overload-banner" class="banner-hold"></div>
@@ -75,24 +88,22 @@
         <input id="search-query" class="search-input" type="text" placeholder="Tìm tiếng Việt có dấu hoặc không dấu (vd: dong co, bien tan)..." />
         <button id="btn-search" type="button" class="btn-primary btn-sm">Lọc</button>
       </div>
+    </section>
+  </main>
 
-      <div class="card" id="block-panel">
-        <div class="block-form">
-          <div class="field">
-            <label for="enquiry_id">Mã hồ sơ (enquiry_id)</label>
-            <input id="enquiry_id" type="text" placeholder="Ví dụ: SN-0610" />
-          </div>
-          <div class="field">
-            <label for="account_key">Mã khách hàng (account_key)</label>
-            <input id="account_key" type="text" placeholder="Ví dụ: ACCT-0714" />
-          </div>
-          <div class="field">
-            <label for="reason">Lý do chặn khẩn cấp</label>
-            <input id="reason" type="text" value="Chặn khẩn cấp theo yêu cầu PO" />
-          </div>
-          <button id="btn-submit-block" type="button" class="btn-danger">Chặn khẩn cấp</button>
+  <!-- MODAL XÁC THỰC QUYỀN LIÊN HỆ (PLPT-42 / USR 07) -->
+  <div id="modal-review" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 class="modal-title">Xác thực quyền liên hệ khách hàng</h3>
+      <div class="modal-body">
+        <p>Hồ sơ: <strong id="review-target-id"></strong></p>
+        <p>Bạn phải xác nhận đã kiểm tra quyền liên hệ hợp pháp trên hệ thống SongNhat trước khi tiến hành outreach.</p>
+        <div class="form-group" style="margin-top: 12px;">
+          <label class="checkbox-label">
+            <input type="checkbox" id="chk-permission" />
+            Xác nhận <code>contact_permission_verified = TRUE</code>
+          </label>
         </div>
-        <div id="action-msg" class="msg"></div>
       </div>
 
       <div id="pilot-telemetry-panel" class="card" style="margin-bottom:12px;">
@@ -635,6 +646,7 @@
         </table>
       </div>
     </div>
+  </div>
 
     <!-- Modal ghi đè thứ tự bắt buộc chọn mã lý do & nhập giải trình (PLPT-25) -->
     <div id="override-modal" class="modal-overlay">
@@ -657,6 +669,10 @@
           <button id="btn-ov-cancel" type="button" class="btn-secondary">Hủy</button>
           <button id="btn-ov-submit" type="button" class="btn-primary">Xác nhận ghi đè</button>
         </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="btn-cancel-override">Hủy</button>
+        <button type="button" class="btn btn-warning" id="btn-submit-override">Xác nhận Ghi đè</button>
       </div>
     </div>
   </div>

@@ -1,12 +1,37 @@
-"""PLPT-27 / PLPT-46: Deterministic Synthetic Fixture Factory for 40 Control Fixtures (CF-01 to CF-40)."""
+"""
+SongNhat AI-02 · Predictive Lead Prioritization (PLPT)
+PLPT-27 (US-13) / PLPT-46: Deterministic Synthetic Control Fixtures Factory (CF-01 to CF-40)
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+Bao phủ trọn vẹn 40 kịch bản kiểm soát qua 7 miền nghiệp vụ:
+- Domain A: Decision-Time (t0) Cutoff & Leakage Prevention (CF-01 to CF-06)
+- Domain B: Identity Resolution, Deduplication & Ingestion Integrity (CF-07 to CF-13)
+- Domain C: 60-Day Outcome Maturity & Label Integrity (CF-14 to CF-18)
+- Domain D: Missing Data, New Accounts, Score Meaning & Fallback (CF-19 to CF-24)
+- Domain E: Queue Policy, Capacity K, Exploration, Escalation & Overrides (CF-25 to CF-30)
+- Domain F: Emergency Block, 24h Freshness Hold, Security & Backup Replay (CF-31 to CF-36)
+- Domain G: Vietnamese Localization & Performance SLA (CF-37 to CF-40)
+"""
+
+from datetime import date, datetime, timedelta, timezone
 import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
 import sqlite3
-from typing import Any
+import sys
+import time
+import unicodedata
+from typing import Any, Callable
 
 import pandas as pd
+
+# Thêm thư mục gốc dự án vào sys.path để import src an toàn
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 VN_TZ = timezone(timedelta(hours=7))
 

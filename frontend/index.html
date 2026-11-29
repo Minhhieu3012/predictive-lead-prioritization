@@ -3,146 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SongNhat AI-02 | Sales Workspace</title>
-  <style>
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-    body { margin: 0; padding: 24px; background: #f4f6f9; color: #1e293b; }
-    button, input, select, textarea { font: inherit; }
-    button { cursor: pointer; }
-    .container { max-width: 1120px; margin: 0 auto; }
-    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
-    .title { margin: 0; font-size: 20px; font-weight: 700; }
-    .subtitle { margin: 4px 0 0; color: #64748b; font-size: 13px; }
-    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .btn { padding: 9px 14px; border: 1px solid #dbe3ec; border-radius: 7px; background: #fff; color: #1e293b; font-weight: 600; font-size: 13px; }
-    .btn:hover { background: #f8fafc; }
-    .btn-primary { border-color: #2563eb; background: #2563eb; color: #fff; }
-    .btn-primary:hover { background: #1d4ed8; }
-    .btn-warning { border-color: #d97706; background: #d97706; color: #fff; }
-    .btn-warning:hover { background: #b45309; }
-    .btn-danger { border-color: #fecaca; color: #b91c1c; background: #fff; }
-    .btn-danger:hover { background: #fef2f2; }
-    .btn-sm { padding: 5px 10px; font-size: 12px; }
-    .notice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1px solid #bfdbfe; border-radius: 8px; background: #eff6ff; color: #1e40af; margin-bottom: 16px; font-size: 13px; line-height: 1.55; }
-    .notice-icon { font-weight: 800; }
-    .notice p { margin: 0; }
-    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
-    .stat, .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-    .stat { min-height: 100px; padding: 14px 16px; }
-    .stat-label { color: #64748b; font-size: 12px; font-weight: 600; }
-    .stat-value { display: block; margin-top: 5px; font-size: 22px; line-height: 1.2; }
-    .stat-note { margin-top: 6px; color: #64748b; font-size: 11px; }
-    .card { padding: 16px; margin-bottom: 16px; }
-    .block-panel summary { cursor: pointer; color: #334155; font-size: 13px; font-weight: 700; }
-    .block-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding-top: 14px; }
-    .field { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 170px; }
-    .field label { color: #475569; font-size: 12px; font-weight: 600; }
-    .field input, .search-input { width: 100%; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #1e293b; font-size: 13px; }
-    .field input:focus, .search-input:focus { outline: 2px solid #bfdbfe; border-color: #3b82f6; }
-    .message { display: none; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; margin: 12px 0; font-size: 13px; }
-    .message.show { display: block; }
-    .message.ok { border-color: #86efac; background: #dcfce7; color: #166534; }
-    .message.err { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
-    .message.info { border-color: #bfdbfe; background: #eff6ff; color: #1e40af; }
-    .workspace-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
-    .workspace-title { margin: 0; font-size: 16px; }
-    .workspace-copy { margin: 4px 0 0; color: #64748b; font-size: 12px; }
-    .badge { display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: 11px; font-weight: 700; }
-    .badge-ok { background: #dcfce7; color: #166534; }
-    .badge-warn { background: #fef3c7; color: #92400e; }
-    .badge-hold { background: #fee2e2; color: #991b1b; }
-    .badge-danger { background: #fee2e2; color: #991b1b; }
-    .overload-banner { display: none; padding: 12px 14px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #b91c1c; margin-bottom: 16px; font-size: 13px; font-weight: 600; }
-    .overload-banner.show { display: block; }
-    .tabs { display: flex; gap: 20px; overflow-x: auto; border-bottom: 1px solid #e2e8f0; margin-top: 18px; }
-    .tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 2px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #64748b; font-size: 13px; font-weight: 700; white-space: nowrap; }
-    .tab[aria-selected="true"] { border-bottom-color: #2563eb; color: #1d4ed8; }
-    .tab-count { min-width: 22px; padding: 2px 6px; border-radius: 999px; background: #f1f5f9; color: #64748b; font-size: 11px; text-align: center; }
-    .tab[aria-selected="true"] .tab-count { background: #dbeafe; color: #1d4ed8; }
-    .search-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0; }
-    .search-wrap { position: relative; flex: 1; min-width: 220px; }
-    .search-icon { position: absolute; top: 8px; left: 10px; color: #64748b; }
-    .search-input { padding-left: 32px; }
-    .search-hint { color: #64748b; font-size: 11px; }
-    .stale-banner { display: none; padding: 12px 14px; border: 1px solid #ef4444; border-radius: 8px; background: #fef2f2; color: #991b1b; margin: 0 0 12px; font-size: 13px; font-weight: 600; }
-    .stale-banner.show { display: block; }
-    .items { display: grid; gap: 10px; }
-    .lead-card { padding: 14px; border: 1px solid #e2e8f0; border-radius: 9px; background: #fff; }
-    .lead-card.overdue { border-left: 4px solid #dc2626; background: #fffcfc; }
-    .lead-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
-    .lead-main { min-width: 220px; flex: 1; }
-    .lead-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; }
-    .tier0 { padding: 3px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 10px; font-weight: 700; }
-    .lead-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: #64748b; font-size: 11px; }
-    .lead-meta strong { color: #475569; font-weight: 600; }
-    .lead-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
-    .rank-box { min-width: 72px; text-align: center; }
-    .rank-label { display: block; color: #64748b; font-size: 10px; }
-    .rank-value { font-size: 18px; }
-    .score-box { min-width: 62px; text-align: center; }
-    .score-value { display: block; color: #1d4ed8; font-size: 21px; font-weight: 800; line-height: 1.1; }
-    .score-unit { color: #64748b; font-size: 10px; }
-    .work-order { padding: 5px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: 10px; font-weight: 700; white-space: nowrap; }
-    .card-buttons { display: flex; gap: 6px; margin-left: 10px; }
-    .factors { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 7px; margin-top: 13px; }
-    .factors-label { padding-top: 6px; color: #475569; font-size: 11px; font-weight: 700; }
-    .factor { max-width: 100%; border: 1px solid #e2e8f0; border-radius: 7px; background: #f8fafc; }
-    .factor summary { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 9px; cursor: pointer; list-style: none; font-size: 11px; }
-    .factor summary::-webkit-details-marker { display: none; }
-    .factor-value { color: #1d4ed8; font-weight: 700; white-space: nowrap; }
-    .factor-detail { padding: 0 9px 8px; color: #64748b; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
-    .empty-state { padding: 34px 16px; border: 1px dashed #cbd5e1; border-radius: 9px; color: #64748b; text-align: center; font-size: 13px; }
-    .empty-state strong { display: block; margin-bottom: 5px; color: #334155; }
-    
-    /* Modal Styles for PLPT-42 */
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center; }
-    .modal-backdrop.show { display: flex; }
-    .modal-card { background: #fff; border-radius: 12px; width: 100%; max-width: 480px; padding: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); }
-    .modal-title { margin: 0 0 12px; font-size: 16px; font-weight: 700; }
-    .modal-body { font-size: 13px; color: #475569; margin-bottom: 16px; line-height: 1.5; }
-    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
-    .form-group { margin-bottom: 12px; }
-    .form-group label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 4px; }
-    .form-group select, .form-group textarea { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
-    .checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #1e293b; cursor: pointer; }
-
-    [hidden] { display: none !important; }
-    @media (max-width: 760px) {
-      body { padding: 14px; }
-      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .card { padding: 13px; }
-      .lead-actions { justify-content: flex-start; }
-    }
-  </style>
+  <title>SongNhat AI-02 | Sales Workspace (PLPT-24 / PLPT-25)</title>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <main class="container">
-    <header class="header">
-      <div>
-        <h1 class="title">SongNhat AI-02 — Sales Workspace</h1>
-        <p class="subtitle">Không gian ưu tiên và rà soát hồ sơ báo giá</p>
+  <div class="container">
+    <!-- Màn hình đăng nhập / Khóa Direct URL & phiên hết hạn -->
+    <div id="login-screen" class="card login-card">
+      <h2 class="login-title">Đăng nhập SongNhat AI-02 Workspace</h2>
+      <p class="login-subtitle">Truy cập trực tiếp URL nội bộ hoặc phiên hết hạn đều yêu cầu xác thực vai trò RBAC.</p>
+      <div class="field field-spaced">
+        <label for="login-role">Vai trò (RBAC)</label>
+        <select id="login-role">
+          <option value="SALES_READER">SALES_READER</option>
+          <option value="SUPERVISOR">SUPERVISOR</option>
+          <option value="DATA_STEWARD">DATA_STEWARD</option>
+          <option value="MODEL_REVIEWER">MODEL_REVIEWER</option>
+          <option value="ADMINISTRATOR">ADMINISTRATOR</option>
+        </select>
       </div>
-      <div class="header-actions">
-        <details class="block-panel card" style="margin:0; padding:10px;">
-          <summary>Chặn khẩn cấp</summary>
-          <form id="block-form" class="block-form">
-            <div class="field">
-              <label for="enquiry-id">Mã hồ sơ</label>
-              <input id="enquiry-id" name="enquiry_id" type="text" placeholder="Ví dụ: SN-0610" />
-            </div>
-            <div class="field">
-              <label for="account-key">Mã khách hàng</label>
-              <input id="account-key" name="account_key" type="text" placeholder="Ví dụ: ACCT-0714" />
-            </div>
-            <div class="field">
-              <label for="block-reason">Lý do chặn</label>
-              <input id="block-reason" name="reason" type="text" value="Chặn khẩn cấp theo yêu cầu PO" />
-            </div>
-            <button class="btn btn-danger" type="submit">Xác nhận chặn</button>
-          </form>
-        </details>
-        <button id="create-snapshot" class="btn btn-primary" type="button" hidden>Tạo queue hôm nay</button>
-        <button id="refresh" class="btn" type="button">Làm mới</button>
+      <div class="field field-spaced">
+        <label for="login-userid">Mã người dùng</label>
+        <input id="login-userid" type="text" value="sales_01" />
       </div>
     </header>
 
@@ -152,44 +34,22 @@
       ⚠️ <strong>CẢNH BÁO QUÁ TẢI HÀNG ĐỢI (QUEUE OVERLOAD):</strong> Các mục Tier 0 bắt buộc hoặc quá hạn vượt quá sức chứa daily capacity K!
     </div>
 
-    <section class="notice" aria-label="Giải thích điểm">
-      <span class="notice-icon" aria-hidden="true">i</span>
-      <p><strong>Điểm là tín hiệu ưu tiên, không phải xác suất thắng.</strong>
-        Các yếu tố đóng góp mô tả cách bộ quy tắc thống kê tạo điểm; chúng không chứng minh
-        quan hệ nhân quả và không đảm bảo kết quả bán hàng.</p>
-    </section>
-
-    <section class="stats" aria-label="Tổng quan workspace">
-      <article class="stat">
-        <span class="stat-label">Hồ sơ trong chế độ xem</span>
-        <strong id="stat-total" class="stat-value">—</strong>
-        <div id="stat-status" class="stat-note">Đang tải dữ liệu</div>
-      </article>
-      <article class="stat">
-        <span class="stat-label">Được xếp lịch hôm nay</span>
-        <strong id="stat-scheduled" class="stat-value">—</strong>
-        <div id="stat-capacity" class="stat-note">Capacity K = —</div>
-      </article>
-      <article class="stat">
-        <span class="stat-label">Quá hạn 2 ngày làm việc</span>
-        <strong id="stat-overdue-2bd" class="stat-value" style="color:#dc2626;">—</strong>
-        <div class="stat-note">Cần Supervisor rà soát (USR 03)</div>
-      </article>
-      <article class="stat">
-        <span class="stat-label">Tuổi snapshot nguồn</span>
-        <strong id="stat-snapshot-age" class="stat-value">—</strong>
-        <div id="stat-score-mode" class="stat-note">RULES_BASELINE</div>
-        <span id="fallback-badge" class="badge badge-warn" style="display: none; margin-top: 4px;">Fallback: <strong id="fallback-reason">-</strong></span>
-      </article>
-    </section>
-
-    <section class="card" aria-labelledby="workspace-title">
-      <div class="workspace-head">
-        <div>
-          <h2 id="workspace-title" class="workspace-title">Active Queue</h2>
-          <p id="workspace-copy" class="workspace-copy">
-            Hồ sơ đã chấm điểm; hồ sơ deferred vẫn được giữ lại và có thể tìm kiếm.
-          </p>
+    <!-- Giao diện Workspace chính -->
+    <div id="workspace-screen" class="workspace-screen">
+      <div class="header">
+        <h1 class="title">SongNhat AI-02 — Sales Workspace (PLPT-24 / PLPT-25)</h1>
+        <div class="meta">
+          <span>Vai trò: <strong id="current-role">-</strong></span>
+          <span>Chế độ: <span id="scoring-mode" class="badge badge-info">RULES_BASELINE</span></span>
+          <span>Cohort: <strong id="cohort-id">-</strong></span>
+          <span>Công suất K: <strong id="capacity-k">25</strong></span>
+          <span>Exploration 10%: <strong id="explore-count">0</strong></span>
+          <span>Quá hạn 2BD: <strong id="overdue-count">0</strong></span>
+          <span class="badge badge-warn">Quarantine: <strong id="quarantine-count">0</strong></span>
+          <span>Tuổi dữ liệu: <strong id="age-hours">-</strong></span>
+          <span id="status-badge" class="badge badge-ok">OK</span>
+          <button id="btn-refresh" type="button" class="btn-secondary btn-sm">Làm mới</button>
+          <button id="btn-logout" type="button" class="btn-secondary btn-sm">Đăng xuất</button>
         </div>
         <span id="status-badge" class="badge">Đang tải...</span>
       </div>
@@ -206,17 +66,27 @@
         </button>
       </nav>
 
-      <div class="search-row">
-        <label class="search-wrap" for="search-input">
-          <span class="search-icon" aria-hidden="true">⌕</span>
-          <input id="search-input" class="search-input" type="search" autocomplete="off"
-            placeholder="Tìm mã hồ sơ, cohort, owner, yếu tố đóng góp..." />
-        </label>
-        <span class="search-hint">Tìm kiếm hỗ trợ tiếng Việt không dấu</span>
+      <div id="stale-banner" class="banner-hold"></div>
+      <div id="overload-banner" class="banner-hold"></div>
+      <div id="supervisor-aging-panel" class="card supervisor-aging-panel">
+        <strong>Cảnh báo Supervisor — Hồ sơ quá hạn 2 ngày làm việc (is_overdue_2bd):</strong>
+        <div id="supervisor-aging-list" class="supervisor-aging-list"></div>
       </div>
-      <div id="view-note" class="workspace-copy" hidden></div>
-      <div id="queue-panel" role="tabpanel" aria-labelledby="tab-active">
-        <div id="queue-list" class="items" aria-live="polite"></div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-view="active" type="button">Active (K)</button>
+        <button class="tab-btn" data-view="unscored" type="button">Unscored</button>
+        <button class="tab-btn" data-view="quarantine" type="button">Quarantine</button>
+        <button class="tab-btn" data-view="monitoring" type="button">Monitoring</button>
+        <button class="tab-btn" id="tab-btn-pipeline" data-view="pipeline" type="button">Sprint 2 · Pipeline</button>
+        <button class="tab-btn" id="tab-btn-gate-g1" data-view="gate_g1" type="button">Sprint 3 · Gate G1</button>
+        <button class="tab-btn" id="tab-btn-sprint4" data-view="sprint4" type="button">Sprint 4 · Security &amp; Ops</button>
+        <select id="overflow-toggle" class="overflow-select">
+          <option value="false">Chỉ Top-K hôm nay</option>
+          <option value="true">Toàn bộ hàng đợi đã chấm điểm</option>
+        </select>
+        <input id="search-query" class="search-input" type="text" placeholder="Tìm tiếng Việt có dấu hoặc không dấu (vd: dong co, bien tan)..." />
+        <button id="btn-search" type="button" class="btn-primary btn-sm">Lọc</button>
       </div>
     </section>
   </main>
@@ -235,32 +105,569 @@
           </label>
         </div>
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn" id="btn-cancel-review">Hủy</button>
-        <button type="button" class="btn btn-primary" id="btn-submit-review">Xác nhận Review</button>
+
+      <div id="pilot-telemetry-panel" class="card" style="margin-bottom:12px;">
+        <strong>Tiến độ Pilot 20 ngày làm việc (PLPT-69):</strong>
+        <span id="pilot-telemetry-summary">Đang tải telemetry...</span>
+      </div>
+
+      <div id="monitoring-panel" class="card" style="display:none; margin-bottom:12px;">
+        <h3>Giám sát Dữ liệu & Trôi dạt hằng ngày (OPS-06 / PLPT-73)</h3>
+        <div id="monitoring-meta" style="margin-bottom:8px;"></div>
+        <div id="monitoring-alerts" class="msg" style="margin-bottom:8px;"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Đặc trưng</th>
+              <th>Tỷ lệ thiếu (%)</th>
+              <th>Biến động vs Tham chiếu (pp)</th>
+              <th>Trạng thái (&ge; 10 pp)</th>
+            </tr>
+          </thead>
+          <tbody id="monitoring-body"></tbody>
+        </table>
+      </div>
+
+      <!-- Sprint 2 Browser Console: PLPT-14 -> PLPT-17 & DoD -->
+      <div id="pipeline-panel" class="pipeline-panel" style="display:none;">
+        <div class="card">
+          <div class="pipeline-header">
+            <div>
+              <h3 class="pipeline-title">Bảng điều khiển Kiểm thử & Vận hành Sprint 2 (PLPT-14 → PLPT-17 &amp; DoD)</h3>
+              <p class="pipeline-subtitle">Thao tác trực tiếp toàn bộ quy trình Sprint 2 trên trình duyệt; các nút gắn nhãn <code>[DEV]</code> tự động khóa ngoài <code>ENV_MODE=development</code> (SEC-06).</p>
+            </div>
+            <div class="pipeline-header-actions">
+              <span id="pipe-env-mode" class="badge badge-info">ENV_MODE: -</span>
+              <button id="btn-pipe-refresh" type="button" class="btn-secondary btn-sm">Tải lại trạng thái DB</button>
+            </div>
+          </div>
+          <div id="pipeline-msg" class="msg"></div>
+        </div>
+
+        <!-- Bước 1: PLPT-14 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 1 — PLPT-14 (US-06): Nạp 2 schema CSV, Idempotent, Quarantine &amp; Lọc PII/Leakage</h4>
+          <div class="kpi-row">
+            <span id="pipe-csv-count" class="kpi-pill">CSV: -</span>
+            <span id="pipe-raw-count" class="kpi-pill">DB Raw: -</span>
+            <span id="pipe-pii-status" class="badge badge-info">Kiểm tra *_DO_NOT_USE...</span>
+            <span id="pipe-unknown-count" class="kpi-pill">Unknown / Quarantine: -</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-pipe-gen-syn" type="button" class="btn-secondary dev-only-btn">[DEV] 1.1 Sinh dữ liệu giả lập (1.260 dòng)</button>
+            <button id="btn-pipe-us03" type="button" class="btn-primary">1.1 Chạy kiểm toán US-03</button>
+            <button id="btn-pipe-ingest" type="button" class="btn-primary">1.2 Nạp CSV (Bấm 2 lần kiểm Idempotent)</button>
+            <button id="btn-test-plpt14" type="button" class="btn-secondary dev-only-btn">[DEV] 1.4 Chạy pytest test_pipeline_sync</button>
+          </div>
+          <details class="pipe-details">
+            <summary>Xem kết quả kiểm toán US-03 (AC1–AC4)</summary>
+            <table>
+              <thead><tr><th>Hạng mục</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
+              <tbody id="pipe-us03-body"><tr><td colspan="3">Bấm "1.1 Chạy kiểm toán US-03" để xem 10 tiêu chí kiểm tra.</td></tr></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary>Xem danh sách lỗi Quarantine (data/quarantine/quarantine_rows.csv)</summary>
+            <table>
+              <thead><tr><th>enquiry_id</th><th>account_key</th><th>t0_time</th><th>product_family</th><th>quarantine_reason</th></tr></thead>
+              <tbody id="pipe-quarantine-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 2: PLPT-15 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 2 — PLPT-15 (US-07): Gộp trùng đa kênh &amp; Hàng đợi Data Steward (CF-09)</h4>
+          <div class="kpi-row">
+            <span id="pipe-dedup-summary" class="kpi-pill">raw=0 | clean=0 | merged=0</span>
+            <span id="pipe-dedup-math" class="badge badge-info">Đối soát raw - clean == merged</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-pipe-dedup" type="button" class="btn-primary">2.1 Chạy Deduplicator (gộp trùng đa kênh)</button>
+            <button id="btn-test-plpt15" type="button" class="btn-secondary dev-only-btn">[DEV] 2.2 Chạy pytest Dedup &amp; CF-09</button>
+          </div>
+          <details class="pipe-details">
+            <summary>Xem bảng merge_audit_log (15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>canonical_enquiry_id</th><th>merged_enquiry_id</th><th>account_key</th><th>product_family</th><th>canonical_t0_time</th><th>merge_reason</th></tr></thead>
+              <tbody id="pipe-merge-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary>Xem bảng steward_review_queue (CF-09)</summary>
+            <table>
+              <thead><tr><th>enquiry_id_a</th><th>enquiry_id_b</th><th>account_key</th><th>product_family</th><th>conflict_reason</th><th>status</th></tr></thead>
+              <tbody id="pipe-steward-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 3: PLPT-16 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 3 — PLPT-16 (US-08): Rules Baseline 100 điểm &amp; Kiểm tra JSON GET /api/queue</h4>
+          <div class="kpi-row">
+            <span id="pipe-queue-checks" class="badge badge-info">Bấm nút kiểm tra để xác minh JSON /api/queue</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-pipe-inspect-queue" type="button" class="btn-primary">3.3 Kiểm tra thực tế GET /api/queue (Top 5 JSON)</button>
+            <button id="btn-test-plpt16" type="button" class="btn-secondary dev-only-btn">[DEV] 3.1 Chạy pytest test_rules_engine</button>
+          </div>
+        </div>
+
+        <!-- Bước 4: PLPT-17 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 4 — PLPT-17 (US-09): Chặn khẩn cấp, RBAC 403 &amp; Khóa dữ liệu cũ &gt; 24h (HOLD_STALE_DATA)</h4>
+          <div class="kpi-row">
+            <span id="pipe-freshness-badge" class="badge badge-info">Đang kiểm tra độ tươi dữ liệu...</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-pipe-test-block-rbac" type="button" class="btn-secondary">4.2 Thử POST /api/block bằng phiên hiện tại</button>
+            <button id="btn-pipe-sim-stale" type="button" class="btn-danger dev-only-btn">[DEV] 4.4 Giả lập dữ liệu cũ &gt; 24h (HOLD_STALE_DATA)</button>
+            <button id="btn-pipe-restore-fresh" type="button" class="btn-primary dev-only-btn">[DEV] 4.4 Khôi phục dữ liệu tươi (&lt; 24h)</button>
+            <button id="btn-test-plpt17" type="button" class="btn-secondary dev-only-btn">[DEV] 4.1 Chạy pytest test_plpt17_blocking</button>
+          </div>
+          <details class="pipe-details">
+            <summary>Xem bảng blocked_accounts (thay thế SQLite Viewer)</summary>
+            <table>
+              <thead><tr><th>enquiry_id</th><th>account_key</th><th>reason</th><th>blocked_at</th><th>created_by</th></tr></thead>
+              <tbody id="pipe-blocked-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 5: DoD Sprint 2 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 5 — DoD chung Sprint 2 &amp; Quét bảo mật Git (DEV ONLY)</h4>
+          <div class="btn-row">
+            <button id="btn-test-sprint2-all" type="button" class="btn-primary dev-only-btn">[DEV] 5.1 Chạy toàn bộ pytest Sprint 2 (core_pipeline + CF-09)</button>
+            <button id="btn-test-git-sec" type="button" class="btn-secondary dev-only-btn">[DEV] 5.2 Quét bảo mật Git (gitleaks + chặn .env)</button>
+          </div>
+        </div>
+
+        <!-- Hộp xem kết quả chi tiết / JSON / Pytest Output -->
+        <div class="card">
+          <div class="pipeline-header">
+            <strong>Kết quả kiểm tra chi tiết (JSON / Audit / Pytest)</strong>
+            <span id="pipeline-console-title" class="badge badge-info">Sẵn sàng</span>
+          </div>
+          <pre id="pipeline-console-output" class="console-pre">Chọn một thao tác ở trên để xem kết quả chi tiết ngay trên trình duyệt.</pre>
+        </div>
+      </div>
+
+      <!-- Sprint 3 Browser Console: PLPT-24 -> PLPT-28 & DoD -->
+      <div id="gate-g1-panel" class="pipeline-panel" style="display:none;">
+        <div class="card">
+          <div class="pipeline-header">
+            <div>
+              <h3 class="pipeline-title">Bảng điều khiển Kiểm thử &amp; Bằng chứng Gate G1 Sprint 3 (PLPT-24 → PLPT-28 &amp; DoD)</h3>
+              <p class="pipeline-subtitle">Đối chiếu toàn bộ kiểm thử Workspace, cô lập DB (<code>staff_review_logs</code> / <code>staff_override_logs</code> vs <code>raw_outcomes</code>), <code>manifest.json</code>, 40 Control Fixtures và Temporal Benchmark ngay trên trình duyệt. Nút gắn nhãn <code>[DEV]</code> bị khóa cứng ngoài <code>ENV_MODE=development</code> (SEC-06).</p>
+            </div>
+            <div class="pipeline-header-actions">
+              <span id="g1-env-mode" class="badge badge-info">ENV_MODE: -</span>
+              <span id="g1-freshness-badge" class="badge badge-info">DB Freshness: -</span>
+              <button id="btn-g1-restore-fresh" type="button" class="btn-secondary btn-sm dev-only-btn">[DEV] Bước 0: Làm tươi DB (&lt; 24h)</button>
+              <button id="btn-g1-refresh" type="button" class="btn-secondary btn-sm">Tải lại bằng chứng Gate G1</button>
+            </div>
+          </div>
+          <div id="g1-msg" class="msg"></div>
+        </div>
+
+        <!-- Bước 1: PLPT-24 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 1 — PLPT-24 (US-10): Sales Workspace, Capacity K, 10% Exploration, Tiếng Việt &amp; Chặn Direct URL / Phiên hết hạn (HTTP 401)</h4>
+          <div class="kpi-row">
+            <span id="g1-401-badge" class="badge badge-info">Chưa chạy kiểm chứng HTTP 401</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-g1-test-plpt24" type="button" class="btn-secondary dev-only-btn">[DEV] 1.1 Chạy pytest test_sprint3_workspace</button>
+            <button id="btn-g1-test-401" type="button" class="btn-primary">1.2 Test trực tiếp Direct URL &amp; Phiên hết hạn (HTTP 401)</button>
+            <button id="btn-g1-jump-search" type="button" class="btn-secondary">1.3 Mở Active (K) · Tìm "bien tan"</button>
+            <button id="btn-g1-jump-unscored" type="button" class="btn-secondary">1.3 Mở Unscored</button>
+            <button id="btn-g1-jump-quarantine" type="button" class="btn-secondary">1.3 Mở Quarantine (10 lỗi)</button>
+            <button id="btn-g1-test-plpt57" type="button" class="btn-secondary dev-only-btn">[DEV] 1.3 Chạy pytest PLPT-57 (p95 &le; 3.0s)</button>
+          </div>
+        </div>
+
+        <!-- Bước 2: PLPT-25 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 2 — PLPT-25 (US-11): Quá hạn 2BD, ACCEPT / OVERRIDE &amp; Đối chiếu cô lập dữ liệu trong SQLite (thay SQLite Viewer)</h4>
+          <div class="kpi-row">
+            <span id="g1-review-count" class="kpi-pill">staff_review_logs: 0</span>
+            <span id="g1-override-count" class="kpi-pill">staff_override_logs: 0</span>
+            <span id="g1-outcomes-summary" class="kpi-pill">raw_outcomes: -</span>
+            <span id="g1-isolation-badge" class="badge badge-ok">Cô lập CF-29</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-g1-jump-accept-override" type="button" class="btn-primary">2.1–2.5 Mở Active (K) thao tác ACCEPT / OVERRIDE</button>
+            <button id="btn-g1-refresh-isolation" type="button" class="btn-secondary">2.6 Làm mới bảng đối chiếu SQLite</button>
+          </div>
+          <div id="g1-step2-msg" class="msg"></div>
+          <details class="pipe-details">
+            <summary id="g1-review-summary">Xem bảng staff_review_logs (ACCEPT_PRIORITY — tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>enquiry_id</th><th>decision_type</th><th>contact_permission_verified</th><th>contact_attempted</th><th>reviewed_by</th><th>reviewed_at</th></tr></thead>
+              <tbody id="g1-review-logs-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary id="g1-override-summary">Xem bảng staff_override_logs (OVERRIDE_PRIORITY — tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>enquiry_id</th><th>override_reason_code</th><th>justification</th><th>overridden_by</th><th>overridden_at</th></tr></thead>
+              <tbody id="g1-override-logs-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 3: PLPT-26 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 3 — PLPT-26 (US-12): Pre-t0 Feature Store, Ứng viên ML, Explainer &amp; Kiểm tra manifest.json</h4>
+          <div class="kpi-row">
+            <span id="g1-mf-model" class="kpi-pill">Model: -</span>
+            <span id="g1-mf-features" class="kpi-pill">Đặc trưng: -</span>
+            <span id="g1-mf-tolerance" class="kpi-pill">tolerance: -</span>
+            <span id="g1-mf-serving-lock" class="badge badge-info">serving_mode_locked: -</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-g1-test-plpt26" type="button" class="btn-secondary dev-only-btn">[DEV] 3.1 Chạy pytest ML, Pre-t0, Shadow &amp; Fallback</button>
+            <button id="btn-g1-view-manifest" type="button" class="btn-primary">3.2 Xem toàn bộ JSON manifest.json</button>
+          </div>
+          <details class="pipe-details">
+            <summary>Xem danh sách feature_columns_used trong manifest.json</summary>
+            <table>
+              <thead><tr><th>#</th><th>Tên đặc trưng pre-t0</th><th>Kiểm tra tuân thủ</th></tr></thead>
+              <tbody id="g1-mf-features-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 4: PLPT-27 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 4 — PLPT-27 (US-13): Bộ 40 Control Fixtures (CF-01 → CF-40)</h4>
+          <div class="kpi-row">
+            <span id="g1-cf-summary" class="kpi-pill">Chưa có báo cáo 40 Control Fixtures</span>
+            <span id="g1-cf-status" class="badge badge-info">Status: -</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-g1-run-cf40-script" type="button" class="btn-primary dev-only-btn">[DEV] 4.1 Chạy run_control_fixtures.py (Xuất 40 CF JSON)</button>
+            <button id="btn-g1-run-cf40-pytest" type="button" class="btn-secondary dev-only-btn">[DEV] 4.2 Chạy pytest tests/control_fixtures/ (CF-01..40 + CF-09)</button>
+            <button id="btn-g1-view-cf-json" type="button" class="btn-secondary">4.3 Xem JSON control_fixtures_report.json</button>
+          </div>
+          <details class="pipe-details">
+            <summary>Xem ma trận trạng thái 40 Control Fixtures (CF-01 → CF-40)</summary>
+            <div id="g1-cf-grid" class="cf-grid"></div>
+          </details>
+        </div>
+
+        <!-- Bước 5: PLPT-28 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 5 — PLPT-28 (US-14): Temporal Benchmark, Paired Bootstrap 95% CI, Single-Use Lock &amp; Gate G1</h4>
+          <div class="kpi-row">
+            <span id="g1-decision-badge" class="badge badge-warn">gate_g1_decision: -</span>
+            <span id="g1-active-mode-badge" class="badge badge-ok">active_serving_mode: -</span>
+            <span id="g1-lock-count-badge" class="badge badge-info">Sealed Cohort Locks: -</span>
+          </div>
+          <div class="kpi-row">
+            <span id="g1-cohort-counts" class="kpi-pill">cohort_counts: -</span>
+          </div>
+          <div class="kpi-row">
+            <span id="g1-lift-summary" class="kpi-pill">lift_and_uncertainty: -</span>
+          </div>
+          <div id="g1-criteria-grid" class="kpi-row"></div>
+          <div id="g1-failed-criteria" class="factor-ts" style="margin-bottom:8px;"></div>
+          <div id="g1-disclaimer-text" class="factor-ts" style="margin-bottom:10px;"></div>
+          <div class="btn-row">
+            <button id="btn-g1-view-benchmark-json" type="button" class="btn-secondary">5.1 Xem JSON gate_g1_benchmark_report.json</button>
+            <button id="btn-g1-view-locks-json" type="button" class="btn-secondary">5.1 Xem JSON sealed_cohort_locks.json</button>
+            <button id="btn-g1-verify-single-use" type="button" class="btn-primary dev-only-btn">[DEV] 5.2 Kiểm chứng chốt khóa Single-Use (Kỳ vọng chặn tái đánh giá)</button>
+            <button id="btn-g1-demo-fresh-eval" type="button" class="btn-secondary dev-only-btn">[DEV] 5.2 Demo chạy lại SYNTHETIC (Sao lưu &amp; tự khôi phục khóa)</button>
+          </div>
+          <details class="pipe-details">
+            <summary>Xem bảng so sánh Rules Baseline vs Candidate Model (Segment Breakdown)</summary>
+            <table>
+              <thead><tr><th>Chỉ số đánh giá</th><th>Rules Baseline</th><th>Candidate Model</th></tr></thead>
+              <tbody id="g1-benchmark-metrics-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary>Xem danh sách tập test đã niêm phong (sealed_cohort_locks.json)</summary>
+            <table>
+              <thead><tr><th>Fingerprint</th><th>training_cutoff_t0</th><th>row_count</th><th>locked_at</th></tr></thead>
+              <tbody id="g1-sealed-locks-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 6: DoD Sprint 3 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 6 — Kiểm thử DoD chung Sprint 3 (Chạy tổng hợp 1 lần — DEV ONLY)</h4>
+          <div class="kpi-row">
+            <span id="g1-dod-cf" class="badge badge-info">40/40 Control Fixtures: -</span>
+            <span id="g1-dod-rules-lock" class="badge badge-info">Gate G1 &amp; Manifest: -</span>
+            <span id="g1-dod-single-use" class="badge badge-info">Single-Use Lock: -</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-g1-dod-all" type="button" class="btn-primary dev-only-btn">[DEV] 6.1 Chạy tổng hợp DoD Sprint 3 (pytest Workspace + ML + CF40 + xuất báo cáo)</button>
+          </div>
+        </div>
+
+        <!-- Hộp xem kết quả chi tiết / JSON / Pytest Output -->
+        <div class="card">
+          <div class="pipeline-header">
+            <strong>Kết quả kiểm tra chi tiết Sprint 3 (HTTP 401 / JSON Artifact / Pytest / Gate G1)</strong>
+            <span id="g1-console-title" class="badge badge-info">Sẵn sàng</span>
+          </div>
+          <pre id="g1-console-output" class="console-pre">Chọn một thao tác Sprint 3 ở trên để xem kết quả kiểm chứng ngay trên trình duyệt.</pre>
+        </div>
+      </div>
+
+      <!-- Sprint 4 Browser Console: PLPT-55 -> PLPT-58 & DoD -->
+      <div id="sprint4-panel" class="pipeline-panel" style="display:none;">
+        <div class="card">
+          <div class="pipeline-header">
+            <div>
+              <h3 class="pipeline-title">Bảng điều khiển Kiểm thử &amp; Vận hành Sprint 4 (PLPT-55 → PLPT-58 &amp; DoD)</h3>
+              <p class="pipeline-subtitle">Thao tác trực tiếp toàn bộ kiểm thử Auth HMAC, Khóa sự cố 4h, Shadow Fallback, Pilot 20BD, Drift Monitor và đối chiếu SQLite ngay trên trình duyệt. Khuyến nghị đăng nhập <code>ADMINISTRATOR</code> để thử đủ mọi endpoint; các nút <code>[DEV]</code> tự động khóa HTTP 403 ngoài <code>ENV_MODE=development</code> (SEC-06).</p>
+            </div>
+            <div class="pipeline-header-actions">
+              <span id="s4-env-mode" class="badge badge-info">ENV_MODE: -</span>
+              <span id="s4-freshness-badge" class="badge badge-info">DB Freshness: -</span>
+              <button id="btn-s4-restore-fresh" type="button" class="btn-secondary btn-sm dev-only-btn">[DEV] Bước 0: Làm tươi DB (&lt; 24h)</button>
+              <button id="btn-s4-refresh" type="button" class="btn-secondary btn-sm">Tải lại Sprint 4</button>
+            </div>
+          </div>
+          <div id="s4-msg" class="msg"></div>
+        </div>
+
+        <!-- Bước 1: PLPT-55 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 1 — PLPT-55 (US-15): RBAC 5 vai trò, Token HMAC + Logout thu hồi phiên, Bí mật &amp; Khóa sự cố 4 giờ</h4>
+          <div class="kpi-row">
+            <span id="s4-hold-status-badge" class="badge badge-ok">Khóa sự cố 4h: -</span>
+            <span id="s4-env-example-badge" class="badge badge-info">.env.example: -</span>
+            <span id="s4-revoked-count" class="kpi-pill">revoked_sessions: 0</span>
+            <span id="s4-audit-count" class="kpi-pill">security_audit_logs: 0</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s4-test-plpt55" type="button" class="btn-secondary dev-only-btn">[DEV] 1.1 Chạy pytest test_plpt55_rbac_and_incident</button>
+            <button id="btn-s4-auth-flow" type="button" class="btn-primary">1.2 Test chuỗi Login → /api/block (403) → Logout → Reuse (401)</button>
+            <button id="btn-s4-sec-readiness" type="button" class="btn-secondary">1.3e Kiểm tra Security Readiness (Pháp lý VN &amp; Đào tạo Sales)</button>
+            <button id="btn-s4-view-env-example" type="button" class="btn-secondary">1.3f Xem .env.example</button>
+            <button id="btn-s4-git-secrets" type="button" class="btn-secondary dev-only-btn">[DEV] 1.3f Quét bí mật Git (gitleaks + chặn .env)</button>
+          </div>
+
+          <div class="block-form" style="margin-bottom:10px;">
+            <div class="field" style="max-width:160px;">
+              <label for="s4-inc-severity">Mức độ sự cố (severity)</label>
+              <select id="s4-inc-severity">
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="s4-inc-reason">Lý do kích hoạt khóa sự cố 4h</label>
+              <input id="s4-inc-reason" type="text" value="Demo test khóa sự cố 4 giờ" />
+            </div>
+            <div class="field" style="max-width:180px;">
+              <label for="s4-inc-channel">Kênh báo Purchaser</label>
+              <input id="s4-inc-channel" type="text" value="OFFICIAL_EMAIL" />
+            </div>
+            <div class="field">
+              <label for="s4-inc-resolution">Ghi chú mở khóa (release)</label>
+              <input id="s4-inc-resolution" type="text" value="Hoàn tất kiểm thử demo" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s4-inc-activate" type="button" class="btn-danger">1.3a Kích hoạt khóa sự cố (activate)</button>
+            <button id="btn-s4-inc-get" type="button" class="btn-secondary">1.3b Xem trạng thái &amp; mẫu báo cáo 4h (GET)</button>
+            <button id="btn-s4-inc-notify" type="button" class="btn-primary">1.3c Ghi nhận thông báo 4h (notify)</button>
+            <button id="btn-s4-inc-release" type="button" class="btn-primary">1.3d Mở khóa sự cố (release)</button>
+          </div>
+          <div id="s4-step1-msg" class="msg"></div>
+
+          <details class="pipe-details">
+            <summary id="s4-revoked-summary">Xem bảng revoked_sessions (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>session_id</th><th>user_id</th><th>revoked_at</th><th>reason</th></tr></thead>
+              <tbody id="s4-revoked-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary id="s4-audit-summary">Xem bảng security_audit_logs (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>event_type</th><th>user_id</th><th>role</th><th>endpoint</th><th>status</th><th>detail</th><th>created_at</th></tr></thead>
+              <tbody id="s4-audit-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary id="s4-incident-summary">Xem lịch sử bảng incident_holds (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>status</th><th>severity</th><th>reason</th><th>triggered_at</th><th>notify_deadline_at</th><th>notified_at</th><th>within_4h</th><th>released_at</th></tr></thead>
+              <tbody id="s4-incident-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 2: PLPT-56 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 2 — PLPT-56 (US-16): Xóa nợ 1.000/200, Shadow Scoring &amp; Fallback tự động về RULES_BASELINE</h4>
+          <div class="kpi-row">
+            <span id="s4-shadow-mode-badge" class="badge badge-info">Bấm "Xem Shadow Summary" để kiểm tra định tuyến</span>
+            <span id="s4-shadow-logs-count" class="kpi-pill">shadow_score_logs: 0</span>
+            <span id="s4-manifest-lock-badge" class="badge badge-ok">manifest.serving_mode_locked: -</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s4-test-plpt56" type="button" class="btn-secondary dev-only-btn">[DEV] 2.1 Chạy pytest test_plpt56_shadow_and_fallback</button>
+            <button id="btn-s4-shadow-summary" type="button" class="btn-primary">2.2a Xem Shadow Summary (GET /api/v1/shadow/summary)</button>
+            <button id="btn-s4-shadow-fb-drift" type="button" class="btn-danger">2.2b Giả lập Fallback do Drift (POST /api/v1/shadow/fallback)</button>
+            <button id="btn-s4-shadow-fb-ctrl" type="button" class="btn-secondary">2.2c Giả lập Fallback do Lỗi kiểm soát (control_health_ok=false)</button>
+          </div>
+          <div id="s4-step2-msg" class="msg"></div>
+          <details class="pipe-details">
+            <summary id="s4-batch-summary">Xem bảng batch_run_logs (tối đa 10 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>run_type</th><th>scoring_mode</th><th>status</th><th>rows_processed</th><th>started_at</th></tr></thead>
+              <tbody id="s4-batch-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 3: PLPT-57 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 3 — PLPT-57 (US-17): Hiệu năng p95 &le; 3.0s, Phân bổ Tài khoản (0 xung đột) &amp; Telemetry Pilot 20 ngày làm việc</h4>
+          <div class="kpi-row">
+            <span id="s4-pilot-assign-count" class="kpi-pill">pilot_assignments: 0</span>
+            <span id="s4-pilot-conflict-badge" class="badge badge-ok">conflicting_accounts: 0</span>
+            <span id="s4-pilot-iso-counts" class="kpi-pill">exposure_logs: 0 | staff_override_logs: 0 | raw_outcomes: 0</span>
+          </div>
+          <div class="block-form" style="margin-bottom:10px;">
+            <div class="field" style="max-width:260px;">
+              <label for="s4-pilot-acct">Mã khách hàng test nhất quán (account_key)</label>
+              <input id="s4-pilot-acct" type="text" value="ACCT-DEMO-01" />
+            </div>
+            <button id="btn-s4-pilot-pair" type="button" class="btn-primary">3.2a Ghi 2 yêu cầu cùng account_key (SN-0001 &amp; SN-0002)</button>
+            <button id="btn-s4-pilot-telemetry" type="button" class="btn-secondary">3.2b Xem Telemetry 20 ngày làm việc (GET /api/v1/pilot/telemetry)</button>
+            <button id="btn-s4-test-plpt57" type="button" class="btn-secondary dev-only-btn">[DEV] 3.1 Chạy pytest PLPT-57 (100 req / 5 luồng, p95 &le; 3.0s)</button>
+          </div>
+          <div id="s4-step3-msg" class="msg"></div>
+
+          <details class="pipe-details">
+            <summary id="s4-pilot-assign-summary">Xem bảng pilot_assignments (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>assignment_key</th><th>account_key</th><th>treatment_arm</th><th>assigned_at</th></tr></thead>
+              <tbody id="s4-pilot-assign-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary id="s4-exposure-summary">Xem bảng exposure_logs (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>enquiry_id</th><th>account_key</th><th>staff_id</th><th>treatment_arm</th><th>scoring_mode</th><th>exposed_at</th></tr></thead>
+              <tbody id="s4-exposure-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary id="s4-effort-summary">Xem bảng pilot_effort_logs (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>business_date</th><th>staff_id</th><th>treatment_arm</th><th>enquiries_reviewed</th><th>queue_prep_min</th><th>triage_sec</th><th>logged_at</th></tr></thead>
+              <tbody id="s4-effort-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 4: PLPT-58 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 4 — PLPT-58 (US-18): Giám sát Drift hằng ngày, Cảnh báo +10pp / &lt; 90% &amp; Khóa auto_retrain_enabled = false</h4>
+          <div class="kpi-row">
+            <span id="s4-drift-status-badge" class="badge badge-info">Bấm "4.2a Kiểm tra Drift" để xem trạng thái hiện tại</span>
+            <span id="s4-drift-db-counts" class="kpi-pill">daily_drift_snapshots: 0 | drift_investigation_alerts: 0</span>
+            <span class="badge badge-info">Ranh giới Sprint 4: chỉ chấm phần drift (không gộp ops Sprint 5)</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s4-test-plpt58" type="button" class="btn-secondary dev-only-btn">[DEV] 4.1 Chạy pytest Drift Monitor (-k drift)</button>
+            <button id="btn-s4-check-drift" type="button" class="btn-primary">4.2a Kiểm tra GET /api/v1/monitoring/drift</button>
+            <button id="btn-s4-jump-monitoring" type="button" class="btn-secondary">4.2b Mở tab Monitoring trực quan</button>
+            <button id="btn-s4-sim-drift" type="button" class="btn-danger dev-only-btn">[DEV] 4.3a Giả lập Drift &ge; +10pp &amp; Coverage &lt; 90% (200 dòng)</button>
+            <button id="btn-s4-restore-drift" type="button" class="btn-primary dev-only-btn">[DEV] 4.3b Khôi phục dữ liệu sạch (csv_validator + deduplicator)</button>
+          </div>
+          <div id="s4-step4-msg" class="msg"></div>
+
+          <details class="pipe-details">
+            <summary id="s4-drift-alerts-summary">Xem bảng drift_investigation_alerts (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>snapshot_id</th><th>as_of_date</th><th>alert_code</th><th>column_name</th><th>detail</th><th>status</th><th>created_at</th></tr></thead>
+              <tbody id="s4-drift-alerts-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary id="s4-drift-snaps-summary">Xem bảng daily_drift_snapshots (tối đa 15 bản ghi mới nhất)</summary>
+            <table>
+              <thead><tr><th>id</th><th>as_of_date</th><th>daily_volume</th><th>score_coverage_pct</th><th>unscored_count</th><th>investigation_triggered</th><th>auto_retrain</th><th>created_at</th></tr></thead>
+              <tbody id="s4-drift-snaps-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Bước 5: DoD Sprint 4 & Hồi quy -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Bước 5 — Kiểm thử DoD chung Sprint 4 &amp; Hồi quy toàn dự án (DEV ONLY)</h4>
+          <div class="btn-row">
+            <button id="btn-s4-dod-4suites" type="button" class="btn-primary dev-only-btn">[DEV] 5.1 Chạy 4 bộ test Sprint 4 (PLPT-55..PLPT-58)</button>
+            <button id="btn-s4-dod-full" type="button" class="btn-secondary dev-only-btn">[DEV] 5.2 Hồi quy toàn dự án (pytest -v) + 40/40 Control Fixtures</button>
+            <button id="btn-s4-dod-gitleaks" type="button" class="btn-secondary dev-only-btn">[DEV] 5.3 Quét bảo mật bí mật Git (pre-commit gitleaks)</button>
+          </div>
+        </div>
+
+        <!-- Hộp xem kết quả chi tiết / JSON / Pytest Output -->
+        <div class="card">
+          <div class="pipeline-header">
+            <strong>Kết quả kiểm tra chi tiết Sprint 4 (Auth / Incident Hold / Shadow / Pilot / Drift / Pytest)</strong>
+            <span id="s4-console-title" class="badge badge-info">Sẵn sàng</span>
+          </div>
+          <pre id="s4-console-output" class="console-pre">Chọn một thao tác Sprint 4 ở trên để xem kết quả kiểm chứng ngay trên trình duyệt.</pre>
+        </div>
+      </div>
+
+      <div class="card" id="queue-card">
+        <table>
+          <thead>
+            <tr>
+              <th>model_rank</th>
+              <th>final_work_order</th>
+              <th>cohort_id / owner</th>
+              <th>Hồ sơ & Khách hàng</th>
+              <th>Điểm (phi %) & Chế độ</th>
+              <th>snapshot_age / SLA</th>
+              <th>Tối đa 3 yếu tố đóng góp & Dấu thời gian</th>
+              <th>Thao tác (ACCEPT / OVERRIDE)</th>
+            </tr>
+          </thead>
+          <tbody id="queue-body"></tbody>
+        </table>
       </div>
     </div>
   </div>
 
-  <!-- MODAL GHI ĐÈ THỨ TỰ (PLPT-42 / USR 04 / MOD 07) -->
-  <div id="modal-override" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">Ghi đè thứ tự hàng đợi (Queue Override)</h3>
-      <div class="modal-body">
-        <p>Hồ sơ: <strong id="override-target-id"></strong></p>
-        <div class="form-group">
-          <label for="select-reason-code">Mã lý do ghi đè (Bắt buộc):</label>
-          <select id="select-reason-code">
+    <!-- Modal ghi đè thứ tự bắt buộc chọn mã lý do & nhập giải trình (PLPT-25) -->
+    <div id="override-modal" class="modal-overlay">
+      <div class="card modal-card">
+        <h3 class="modal-title">Ghi đè thứ tự hàng đợi (<span id="ov-enquiry-label"></span>)</h3>
+        <div class="field field-spaced-sm">
+          <label for="override-reason-code">Mã lý do bắt buộc (override_reason_code)</label>
+          <select id="override-reason-code">
             <option value="CUSTOMER_URGENT_CALLBACK">CUSTOMER_URGENT_CALLBACK</option>
             <option value="EXISTING_PROJECT_DEPENDENCY">EXISTING_PROJECT_DEPENDENCY</option>
             <option value="TECHNICAL_SPEC_CLARIFICATION">TECHNICAL_SPEC_CLARIFICATION</option>
             <option value="OTHER_VERIFIED">OTHER_VERIFIED</option>
           </select>
         </div>
-        <div class="form-group">
-          <label for="txt-justification">Lý do giải trình chi tiết (Bắt buộc):</label>
-          <textarea id="txt-justification" rows="3" placeholder="Nhập lý do nghiệp vụ cụ thể..."></textarea>
-          <span id="override-error" class="text-danger" style="color:#dc2626; font-size:11px; display:none;">Vui lòng nhập đầy đủ lý do giải trình!</span>
+        <div class="field field-spaced">
+          <label for="override-justification">Giải trình nghiệp vụ (bắt buộc)</label>
+          <input id="override-justification" type="text" placeholder="Nhập lý do chi tiết..." />
+        </div>
+        <div class="modal-actions">
+          <button id="btn-ov-cancel" type="button" class="btn-secondary">Hủy</button>
+          <button id="btn-ov-submit" type="button" class="btn-primary">Xác nhận ghi đè</button>
         </div>
       </div>
       <div class="modal-footer">
@@ -270,880 +677,10 @@
     </div>
   </div>
 
-  <script>
-    const API_BASE = "http://127.0.0.1:8000";
-    const API_LIMIT = 1000;
-    const MESSAGE_STORAGE_KEY = "last_block_msg";
-    const STALE_STATUSES = ["HELD_STALE_DATA", "HOLD_STALE_DATA"];
-    const DEFAULT_STALE_WARNING =
-      "Dữ liệu nguồn quá hạn 24 giờ hoặc chưa xác minh được độ tươi. Active Queue tạm khóa để đảm bảo an toàn vận hành.";
-    const VIEW_TITLES = {
-      Active: "Active Queue",
-      Unscored: "Unscored Records",
-      Quarantine: "Quarantine Records"
-    };
-    const FACTOR_LABELS = {
-      product_fit: "Độ phù hợp sản phẩm",
-      spec_completeness: "Mức đầy đủ thông số",
-      value_band: "Nhóm giá trị ước tính",
-      account_relationship: "Quan hệ tài khoản",
-      channel_source: "Kênh tiếp nhận"
-    };
-
-    let activeView = "Active";
-    let currentPayload = null;
-    let queueRequestId = 0;
-    let actionMessageTimer = null;
-    let activeEnquiryForAction = null;
-
-    const $ = id => document.getElementById(id);
-
-    function normalizeSearch(value) {
-      return String(value ?? "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[đĐ]/g, "d")
-        .toLocaleLowerCase("vi")
-        .replace(/[^a-z0-9\s]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    }
-
-    function makeElement(tag, className, text) {
-      const element = document.createElement(tag);
-      if (className) element.className = className;
-      if (text !== undefined && text !== null) element.textContent = text;
-      return element;
-    }
-
-    function isStale(payload) {
-      return !!payload && (payload.locked === true || STALE_STATUSES.includes(payload.status));
-    }
-
-    function formatSnapshotAge(seconds) {
-      if (seconds === null || seconds === undefined) return "—";
-      const hours = Number(seconds) / 3600;
-      return `${hours.toFixed(2)} giờ`;
-    }
-
-    function formatTimestamp(value) {
-      if (!value) return "Chưa có timestamp nguồn";
-      const timestamp = new Date(value);
-      if (Number.isNaN(timestamp.getTime())) return String(value);
-      return timestamp.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-    }
-
-    function formatDate(value) {
-      if (!value) return "Chưa có hạn hợp đồng";
-      const date = new Date(`${value}T00:00:00`);
-      if (Number.isNaN(date.getTime())) return String(value);
-      return new Intl.DateTimeFormat("vi-VN", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric"
-      }).format(date);
-    }
-
-    /* ---------- Thông báo thao tác (có lưu qua sessionStorage) ---------- */
-
-    function safeStorage(action) {
-      try { return action(); } catch (_) { return null; }
-    }
-
-    function clearMessage() {
-      const message = $("action-message");
-      message.className = "message";
-      message.textContent = "";
-      if (actionMessageTimer) {
-        clearTimeout(actionMessageTimer);
-        actionMessageTimer = null;
-      }
-      safeStorage(() => sessionStorage.removeItem(MESSAGE_STORAGE_KEY));
-    }
-
-    function showMessage(type, text, durationMs = 0) {
-      const message = $("action-message");
-      message.className = `message show ${type}`;
-      message.textContent = text;
-      if (actionMessageTimer) {
-        clearTimeout(actionMessageTimer);
-        actionMessageTimer = null;
-      }
-      if (durationMs > 0) {
-        const expiresAt = Date.now() + durationMs;
-        safeStorage(() => sessionStorage.setItem(
-          MESSAGE_STORAGE_KEY,
-          JSON.stringify({ type, text, expiresAt })
-        ));
-        actionMessageTimer = setTimeout(clearMessage, durationMs);
-      } else {
-        safeStorage(() => sessionStorage.removeItem(MESSAGE_STORAGE_KEY));
-      }
-    }
-
-    function restorePersistedMessage() {
-      const saved = safeStorage(() => sessionStorage.getItem(MESSAGE_STORAGE_KEY));
-      if (!saved) return;
-      try {
-        const parsed = JSON.parse(saved);
-        const remaining = (parsed.expiresAt || 0) - Date.now();
-        if (remaining > 0 && parsed.text) {
-          const message = $("action-message");
-          message.className = `message show ${parsed.type || "ok"}`;
-          message.textContent = parsed.text;
-          if (actionMessageTimer) clearTimeout(actionMessageTimer);
-          actionMessageTimer = setTimeout(clearMessage, remaining);
-        } else {
-          safeStorage(() => sessionStorage.removeItem(MESSAGE_STORAGE_KEY));
-        }
-      } catch (_) {
-        safeStorage(() => sessionStorage.removeItem(MESSAGE_STORAGE_KEY));
-      }
-    }
-
-    function connectionHint(error) {
-      return error instanceof TypeError
-        ? ` Hãy chắc chắn API (Uvicorn) đang chạy tại ${API_BASE}.`
-        : "";
-    }
-
-    /* ---------- Render ---------- */
-
-    function getSearchText(item) {
-      const factors = (item.contributing_factors || [])
-        .map(factor => [factor.factor, factor.value, factor.reason, factor.source_timestamp].join(" "))
-        .join(" ");
-      return normalizeSearch([
-        item.enquiry_id,
-        item.account_key,
-        item.cohort_id,
-        item.owner,
-        item.score_mode,
-        item.contract_due_date,
-        item.quarantine_reason,
-        item.unscored_reason,
-        item.allocation_type,
-        factors
-      ].join(" "));
-    }
-
-    function renderFactor(factor) {
-      const details = makeElement("details", "factor");
-      const summary = makeElement("summary");
-      summary.append(
-        makeElement("span", "", FACTOR_LABELS[factor.factor] || factor.factor || "Yếu tố"),
-        makeElement("strong", "factor-value", `+${factor.value ?? 0} pts`)
-      );
-      const detail = makeElement("div", "factor-detail");
-      if (factor.reason) detail.append(makeElement("div", "", factor.reason));
-      detail.append(makeElement(
-        "div",
-        "",
-        `${factor.source_timestamp_field || "Nguồn thời gian"} · ${formatTimestamp(factor.source_timestamp)}`
-      ));
-      details.append(summary, detail);
-      return details;
-    }
-
-    // Chỉ điền mã hồ sơ (không điền mã khách hàng) để tránh chặn nhầm cả khách hàng.
-    function setBlockTarget(item) {
-      $("enquiry-id").value = item.enquiry_id || "";
-      $("account-key").value = "";
-      document.querySelector(".block-panel").open = true;
-      $("block-reason").focus();
-    }
-
-    // PLPT-42: Mở modal xác thực review
-    function openReviewModal(item) {
-      activeEnquiryForAction = item.enquiry_id;
-      $("review-target-id").textContent = item.enquiry_id;
-      $("chk-permission").checked = false;
-      $("modal-review").classList.add("show");
-    }
-
-    // PLPT-42: Mở modal ghi đè thứ tự
-    function openOverrideModal(item) {
-      activeEnquiryForAction = item.enquiry_id;
-      $("override-target-id").textContent = item.enquiry_id;
-      $("select-reason-code").value = "CUSTOMER_URGENT_CALLBACK";
-      $("txt-justification").value = "";
-      $("override-error").style.display = "none";
-      $("modal-override").classList.add("show");
-    }
-
-    function renderItem(item) {
-      const article = makeElement("article", "lead-card");
-      if (item.is_overdue_2bd) {
-        article.classList.add("overdue");
-      }
-
-      const top = makeElement("div", "lead-top");
-      const main = makeElement("div", "lead-main");
-      const title = makeElement("h3", "lead-title");
-      title.append(makeElement("span", "", item.enquiry_id || "Không có mã hồ sơ"));
-      if (item.allocation_type === "MANDATORY") {
-        title.append(makeElement("span", "tier0", "Tier 0 · Bắt buộc"));
-      }
-      if (item.is_overdue_2bd) {
-        title.append(makeElement("span", "badge badge-danger", "⚠️ Quá hạn 2 ngày làm việc (Overdue)"));
-      }
-
-      const meta = makeElement("div", "lead-meta");
-      meta.append(
-        makeElement("span", "", `Cohort: ${item.cohort_id || "—"}`),
-        makeElement("span", "", `Owner: ${item.owner || "Chưa phân công"}`)
-      );
-      if (item.contract_due_date) {
-        meta.append(makeElement("span", "", `Hạn hợp đồng: ${formatDate(item.contract_due_date)}`));
-      }
-      if (item.quarantine_reason) {
-        meta.append(makeElement("span", "", `Lý do quarantine: ${item.quarantine_reason}`));
-      }
-      if (item.unscored_reason) {
-        meta.append(makeElement("span", "", item.unscored_reason));
-      }
-      main.append(title, meta);
-
-      const actions = makeElement("div", "lead-actions");
-      const rankBox = makeElement("div", "rank-box");
-      rankBox.append(
-        makeElement("span", "rank-label", "Model rank"),
-        makeElement("strong", "rank-value", item.model_rank == null ? "—" : `#${item.model_rank}`)
-      );
-      const scoreBox = makeElement("div", "score-box");
-      scoreBox.append(
-        makeElement("strong", "score-value", item.score == null ? "—" : String(item.score)),
-        makeElement("span", "score-unit", item.score_unit || "")
-      );
-      actions.append(rankBox, scoreBox);
-      if (item.final_work_order != null) {
-        actions.append(makeElement("span", "work-order", `Work order ${item.final_work_order}`));
-      }
-
-      // Nút tương tác PLPT-42 (Review & Override)
-      if (activeView === "Active") {
-        const btnGroup = makeElement("div", "card-buttons");
-        
-        const reviewBtn = makeElement("button", "btn btn-primary btn-sm", "Review");
-        reviewBtn.type = "button";
-        reviewBtn.addEventListener("click", () => openReviewModal(item));
-
-        const overrideBtn = makeElement("button", "btn btn-warning btn-sm", "Ghi đè");
-        overrideBtn.type = "button";
-        overrideBtn.addEventListener("click", () => openOverrideModal(item));
-
-        const blockButton = makeElement("button", "btn btn-danger btn-sm", "Chặn");
-        blockButton.type = "button";
-        blockButton.addEventListener("click", () => setBlockTarget(item));
-
-        btnGroup.append(reviewBtn, overrideBtn, blockButton);
-        actions.append(btnGroup);
-      }
-
-      top.append(main, actions);
-      article.append(top);
-
-      const factors = item.contributing_factors || [];
-      if (factors.length) {
-        const factorRow = makeElement("div", "factors");
-        factorRow.append(makeElement("span", "factors-label", "Yếu tố đóng góp:"));
-        factors.slice(0, 3).forEach(factor => factorRow.append(renderFactor(factor)));
-        article.append(factorRow);
-      }
-
-      const footer = makeElement("div", "lead-meta");
-      if (item.score_mode) footer.append(makeElement("span", "badge", item.score_mode));
-      if (item.allocation_type && item.allocation_type !== "MANDATORY") {
-        footer.append(makeElement("span", "badge", item.allocation_type));
-      }
-      if (footer.childNodes.length) {
-        footer.style.marginTop = "10px";
-        article.append(footer);
-      }
-      return article;
-    }
-
-    function renderQueue() {
-      const list = $("queue-list");
-      list.replaceChildren();
-      if (!currentPayload) return;
-
-      // Dữ liệu quá hạn: khóa Active Queue, không hiển thị hồ sơ nào.
-      if (activeView === "Active" && isStale(currentPayload)) {
-        const locked = makeElement("div", "empty-state");
-        locked.append(
-          makeElement("strong", "", "Active Queue đang bị khóa"),
-          makeElement("span", "", "Hãy làm mới dữ liệu nguồn rồi tải lại để tiếp tục.")
-        );
-        list.append(locked);
-        return;
-      }
-
-      const query = normalizeSearch($("search-input").value);
-      const items = (currentPayload.items || []).filter(item =>
-        !query || getSearchText(item).includes(query)
-      );
-      if (!items.length) {
-        const empty = makeElement("div", "empty-state");
-        const heading = activeView === "Active" && currentPayload.status === "NO_DAILY_SNAPSHOT"
-          ? "Chưa có snapshot queue hôm nay"
-          : `Không có hồ sơ trong ${VIEW_TITLES[activeView]}`;
-        empty.append(makeElement("strong", "", heading));
-        empty.append(makeElement(
-          "span",
-          "",
-          query ? "Thử từ khóa khác hoặc tìm bằng tiếng Việt không dấu." : "Dữ liệu sẽ xuất hiện khi có hồ sơ phù hợp."
-        ));
-        list.append(empty);
-        return;
-      }
-      items.forEach(item => list.append(renderItem(item)));
-    }
-
-    function updateSummary(payload) {
-      const stale = isStale(payload);
-      $("stat-total").textContent = String(payload.total ?? 0);
-      $("stat-status").textContent = `${activeView} · ${payload.status || "—"}`;
-      $("stat-scheduled").textContent = String(payload.scheduled_today ?? 0);
-      $("stat-capacity").textContent = `Capacity K = ${payload.capacity_k ?? "—"}`;
-      $("stat-overdue-2bd").textContent = String(payload.overdue_2bd_count ?? 0);
-      $("stat-snapshot-age").textContent = formatSnapshotAge(payload.snapshot_age);
-      
-      const itemWithMode = (payload.items || []).find(item => item.score_mode);
-      $("stat-score-mode").textContent = payload.scoring_mode || itemWithMode?.score_mode || "—";
-      const fbBadge = $("fallback-badge");
-      if (fbBadge) {
-        const fbReason = payload.fallback_reason || (payload.route && payload.route.fallback_reason);
-        if (fbReason) {
-          $("fallback-reason").textContent = fbReason;
-          fbBadge.style.display = "inline-block";
-        } else {
-          fbBadge.style.display = "none";
-        }
-      }
-      $("status-badge").textContent = payload.status || "—";
-      const badgeState = stale || payload.status === "QUARANTINE_SOURCE_UNAVAILABLE"
-        ? "badge-hold"
-        : payload.status === "CAPACITY_EXCEEDED"
-          ? "badge-warn"
-          : "badge-ok";
-      $("status-badge").className = `badge ${badgeState}`;
-      $("count-active").textContent = activeView === "Active" ? String(payload.total ?? 0) : "—";
-      $("count-unscored").textContent = activeView === "Unscored" ? String(payload.total ?? 0) : "—";
-      $("count-quarantine").textContent = activeView === "Quarantine" ? String(payload.total ?? 0) : "—";
-      $("create-snapshot").hidden = !(
-        activeView === "Active" && payload.status === "NO_DAILY_SNAPSHOT"
-      );
-
-      // Cảnh báo quá tải (Queue Overload Banner)
-      const overloadBanner = $("overload-banner");
-      if (payload.is_overloaded) {
-        overloadBanner.classList.add("show");
-      } else {
-        overloadBanner.classList.remove("show");
-      }
-
-      const banner = $("stale-banner");
-      banner.classList.toggle("show", stale);
-      banner.textContent = stale ? (payload.warning || DEFAULT_STALE_WARNING) : "";
-      const viewNote = $("view-note");
-      if (activeView === "Unscored" && payload.classification_basis) {
-        viewNote.textContent = `Phân loại hiện tại: ${payload.classification_basis}.`;
-        viewNote.hidden = false;
-      } else if (activeView === "Quarantine" && payload.view_source_available === false) {
-        viewNote.textContent = "Không tìm thấy nguồn dữ liệu quarantine.";
-        viewNote.hidden = false;
-      } else {
-        viewNote.textContent = "";
-        viewNote.hidden = true;
-      }
-    }
-
-    // Dùng hồ sơ đầu tiên làm ví dụ trong placeholder (khi ô còn trống).
-    function updateBlockPlaceholders(payload) {
-      const first = (payload.items || [])[0];
-      if (!first) return;
-      if (first.enquiry_id && !$("enquiry-id").value) {
-        $("enquiry-id").placeholder = `Ví dụ: ${first.enquiry_id}`;
-      }
-      if (first.account_key && !$("account-key").value) {
-        $("account-key").placeholder = `Ví dụ: ${first.account_key}`;
-      }
-    }
-
-    /* ---------- API ---------- */
-
-    async function loadQueue() {
-      const requestId = ++queueRequestId;
-      $("status-badge").textContent = "Đang tải...";
-      try {
-        const url = `${API_BASE}/api/v1/workspace/queue?view=${encodeURIComponent(activeView)}&limit=${API_LIMIT}`;
-        const response = await fetch(url);
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
-        if (requestId !== queueRequestId) return;
-        currentPayload = payload;
-        updateSummary(payload);
-        updateBlockPlaceholders(payload);
-        renderQueue();
-      } catch (error) {
-        if (requestId !== queueRequestId) return;
-        currentPayload = null;
-        $("queue-list").replaceChildren();
-        $("status-badge").textContent = "Lỗi kết nối";
-        $("status-badge").className = "badge badge-hold";
-        showMessage("err", `Không tải được Sales Workspace: ${error.message}.${connectionHint(error)}`);
-      }
-    }
-
-    async function createDailySnapshot() {
-      const button = $("create-snapshot");
-      button.disabled = true;
-      try {
-        const response = await fetch(`${API_BASE}/api/v1/workspace/queue/daily`, {
-          method: "POST"
-        });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
-        if (isStale(payload)) {
-          await loadQueue();
-          showMessage("err", payload.warning || DEFAULT_STALE_WARNING);
-          return;
-        }
-        showMessage("ok", "Đã tạo snapshot queue hôm nay.", 2500);
-        await loadQueue();
-      } catch (error) {
-        showMessage("err", `Không tạo được snapshot: ${error.message}.${connectionHint(error)}`);
-      } finally {
-        button.disabled = false;
-      }
-    }
-
-    async function submitBlock(event) {
-      event.preventDefault();
-      const enquiry_id = $("enquiry-id").value.trim();
-      const account_key = $("account-key").value.trim();
-      const reason = $("block-reason").value.trim();
-      if (!enquiry_id && !account_key) {
-        showMessage("err", "Vui lòng nhập mã hồ sơ (SN-...) hoặc mã khách hàng (ACCT-...).");
-        return;
-      }
-      try {
-        const response = await fetch(`${API_BASE}/api/block`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enquiry_id, account_key, reason })
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
-        const target = [result.enquiry_id, result.account_key].filter(Boolean).join(" / ");
-        showMessage(
-          "ok",
-          `Đã chặn thành công${target ? `: ${target}` : ""} — hồ sơ được loại khỏi Active Queue.`,
-          2500
-        );
-        $("enquiry-id").value = "";
-        $("account-key").value = "";
-        await loadQueue();
-      } catch (error) {
-        showMessage("err", `Chặn hồ sơ thất bại: ${error.message}.${connectionHint(error)}`);
-      }
-    }
-
-    // Xử lý API Review (PLPT-42 / USR 07)
-    async function handleConfirmReview() {
-      const verified = $("chk-permission").checked;
-      if (!verified) {
-        alert("Bạn phải xác nhận quyền liên hệ (contact_permission_verified = TRUE) trước khi thực hiện review!");
-        return;
-      }
-
-      try {
-        const response = await fetch(`${API_BASE}/api/v1/workspace/review`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            enquiry_id: activeEnquiryForAction,
-            decision_type: "ACCEPT_PRIORITY",
-            contact_permission_verified: true,
-            contact_attempted: true,
-            review_completed: true,
-            next_step_note: "Xác nhận review và outreach qua UI Workspace"
-          })
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
-        $("modal-review").classList.remove("show");
-        showMessage("ok", `Đã ghi nhận review thành công cho ${activeEnquiryForAction}`, 2500);
-        await loadQueue();
-      } catch (error) {
-        alert("Lỗi review: " + error.message);
-      }
-    }
-
-    // Xử lý API Override (PLPT-42 / USR 04)
-    async function handleConfirmOverride() {
-      const reasonCode = $("select-reason-code").value;
-      const justification = $("txt-justification").value.trim();
-      const errorSpan = $("override-error");
-
-      if (!justification) {
-        errorSpan.style.display = "block";
-        return;
-      }
-      errorSpan.style.display = "none";
-
-      try {
-        const response = await fetch(`${API_BASE}/api/v1/workspace/override`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            enquiry_id: activeEnquiryForAction,
-            override_reason_code: reasonCode,
-            justification: justification
-          })
-        });
-        const result = await response.json();
-        if (response.status === 400) {
-          alert("Từ chối (HTTP 400): " + (result.detail || "Thiếu lý do ghi đè"));
-          return;
-        }
-        if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
-
-        $("modal-override").classList.remove("show");
-        showMessage("ok", `Đã ghi đè thứ tự cho ${activeEnquiryForAction} và lưu vào telemetry`, 2500);
-        await loadQueue();
-      } catch (error) {
-        alert("Lỗi ghi đè: " + error.message);
-      }
-    }
-
-    // Event Listeners cho Modals PLPT-42
-    $("btn-cancel-review").addEventListener("click", () => $("modal-review").classList.remove("show"));
-    $("btn-submit-review").addEventListener("click", handleConfirmReview);
-    $("btn-cancel-override").addEventListener("click", () => $("modal-override").classList.remove("show"));
-    $("btn-submit-override").addEventListener("click", handleConfirmOverride);
-
-    /* ---------- Sự kiện ---------- */
-
-    document.querySelectorAll(".tab").forEach(tab => {
-      tab.addEventListener("click", () => {
-        activeView = tab.dataset.view;
-        document.querySelectorAll(".tab").forEach(candidate => {
-          candidate.setAttribute("aria-selected", String(candidate === tab));
-        });
-        $("workspace-title").textContent = VIEW_TITLES[activeView];
-        $("queue-panel").setAttribute("aria-labelledby", tab.id);
-        $("workspace-copy").textContent = activeView === "Active"
-          ? "Hồ sơ đã chấm điểm; hồ sơ deferred vẫn được giữ lại và có thể tìm kiếm."
-          : activeView === "Unscored"
-            ? "Hồ sơ chưa có kết quả scoring trong snapshot queue hiện tại."
-            : "Hồ sơ bị cách ly khi kiểm tra dữ liệu, kèm lý do nếu có.";
-        $("search-input").value = "";
-        currentPayload = null;
-        renderQueue();
-        loadQueue();
-      });
-    });
-
-    $("search-input").addEventListener("input", renderQueue);
-    $("refresh").addEventListener("click", loadQueue);
-    $("create-snapshot").addEventListener("click", createDailySnapshot);
-    $("block-form").addEventListener("submit", submitBlock);
-
-    restorePersistedMessage();
-    loadQueue();
-  </script>
-
-    <script>
-    const MONITORING_ROLES = new Set(["MODEL_REVIEWER", "DATA_STEWARD", "SUPERVISOR", "ADMINISTRATOR"]);
-
-    function syncMonitoringTabVisibility() {
-      const roleSelect = document.getElementById("role-select") || document.getElementById("user-role");
-      const currentRole = (roleSelect ? roleSelect.value : (localStorage.getItem("user_role") || "MODEL_REVIEWER")).toUpperCase();
-      const monTab = document.getElementById("tab-monitoring");
-      if (monTab) {
-        monTab.style.display = MONITORING_ROLES.has(currentRole) ? "" : "none";
-      }
-    }
-
-    async function loadMonitoringDrift() {
-      const roleSelect = document.getElementById("role-select") || document.getElementById("user-role");
-      const currentRole = (roleSelect ? roleSelect.value : (localStorage.getItem("user_role") || "MODEL_REVIEWER")).toUpperCase();
-      const userId = localStorage.getItem("user_id") || "reviewer_01";
-
-      try {
-        const res = await fetch("/api/v1/monitoring/drift", {
-          headers: {
-            "X-User-Role": currentRole,
-            "X-User-Id": userId
-          }
-        });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
-        const snap = data.daily_snapshot || {};
-
-        document.getElementById("mon-maturity-status").textContent =
-          data.accuracy_assessment_status || "DEFERRED_UNTIL_60D_MATURITY";
-        document.getElementById("mon-retrain-flag").textContent =
-          data.auto_retrain_enabled ? "ENABLED" : "DISABLED (auto_retrain_enabled = false)";
-
-        document.getElementById("mon-daily-volume").textContent = snap.daily_volume ?? 0;
-        const cov = Number(snap.score_coverage_pct ?? 0);
-        document.getElementById("mon-coverage-pct").textContent = cov.toFixed(2) + "%";
-        const bar = document.getElementById("mon-coverage-bar");
-        bar.style.width = Math.min(Math.max(cov, 0), 100) + "%";
-        bar.style.background = cov < 90.0 ? "#dc2626" : "#16a34a";
-
-        const alerts = data.alerts || [];
-        document.getElementById("count-monitoring-alerts").textContent = alerts.length;
-        const banner = document.getElementById("drift-alert-banner");
-        const alertList = document.getElementById("drift-alert-list");
-        alertList.innerHTML = "";
-        if (alerts.length > 0) {
-          banner.hidden = false;
-          alerts.forEach(a => {
-            const li = document.createElement("li");
-            li.textContent = `[${a.spec_code || a.code}] ${a.message}`;
-            alertList.appendChild(li);
-          });
-        } else {
-          banner.hidden = true;
-        }
-
-        const tbody = document.getElementById("mon-missingness-tbody");
-        tbody.innerHTML = "";
-        const rows = snap.missingness_table || [];
-        if (rows.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="5" style="padding:12px;color:#64748b;">Chưa có dữ liệu feature trong ngày.</td></tr>';
-        } else {
-          rows.forEach(r => {
-            const delta = Number(r.delta_pp ?? 0);
-            const isBreach = delta >= 10.0;
-            const tr = document.createElement("tr");
-            tr.style.borderBottom = "1px solid #e2e8f0";
-            if (isBreach) {
-              tr.style.backgroundColor = "#fee2e2";
-              tr.style.color = "#991b1b";
-              tr.style.fontWeight = "700";
-            }
-            tr.innerHTML = `
-              <td style="padding:10px;">${r.feature}</td>
-              <td style="padding:10px;">${Number(r.baseline_missing_pct ?? 0).toFixed(2)}%</td>
-              <td style="padding:10px;">${Number(r.current_missing_pct ?? 0).toFixed(2)}%</td>
-              <td style="padding:10px;">${delta >= 0 ? "+" + delta.toFixed(2) : delta.toFixed(2)} pp</td>
-              <td style="padding:10px;">${isBreach ? "🚨 VƯỢT NGƯỠNG (>= 10 pp)" : "Bình thường"}</td>
-            `;
-            tbody.appendChild(tr);
-          });
-        }
-      } catch (err) {
-        console.error("Failed to load monitoring drift:", err);
-      }
-    }
-
-    document.getElementById("btn-reload-drift")?.addEventListener("click", loadMonitoringDrift);
-    syncMonitoringTabVisibility();
-    loadMonitoringDrift();
-  </script>
-<!-- PLPT-69: Triage Duration, Exposure vs Outcome Separation & Effort Report -->
-<!-- PLPT-69: Triage Duration, Exposure vs Outcome Separation & Effort Report -->
-<section id="plpt69-pilot-panel" style="margin:24px 0;padding:16px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-    <div>
-      <h3 style="margin:0 0 4px 0;">Pilot Telemetry &amp; Effort Reduction Report (PLPT-69)</h3>
-      <small id="plpt69-status-note" style="color:#475569;">M?c ti?u: &ge; 20 ng?y l?m vi?c VN, gi?m c?ng s?c &ge; 20%, 0 xung ??t account_key, t?ch bi?t exposure_logs &amp; outcome_events.</small>
-    </div>
-    <button id="btn-plpt69-refresh" type="button" style="padding:6px 12px;cursor:pointer;">C?p nh?t b?o c?o Pilot</button>
-  </div>
-
-  <div id="plpt69-metrics" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px;">
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <div style="font-size:12px;color:#64748b;">Ng?y l?m vi?c VN</div>
-      <div id="m-bdays" style="font-size:18px;font-weight:700;">- / 20</div>
-    </div>
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <div style="font-size:12px;color:#64748b;">Gi?m c?ng s?c (%)</div>
-      <div id="m-effort-red" style="font-size:18px;font-weight:700;">-</div>
-    </div>
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <div style="font-size:12px;color:#64748b;">Ph?t / h? s? (Pilot vs Base)</div>
-      <div id="m-min-per-enq" style="font-size:16px;font-weight:700;">-</div>
-    </div>
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <div style="font-size:12px;color:#64748b;">??ng h?n SLA (%)</div>
-      <div id="m-sla" style="font-size:18px;font-weight:700;">-</div>
-    </div>
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <div style="font-size:12px;color:#64748b;">Xung ??t Account</div>
-      <div id="m-conflicts" style="font-size:18px;font-weight:700;">-</div>
-    </div>
-  </div>
-
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px;">
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <strong>exposure_logs (Hi?n th? ph?n lo?i)</strong>
-      <div style="font-size:12px;color:#64748b;">L?u rank, score_mode, reasons l?c ph?i b?y; t?ch bi?t outcome_events.</div>
-      <div id="plpt69-exposure-count" style="margin-top:6px;font-weight:600;">?? ghi: 0 b?n ghi</div>
-      <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <input id="plpt69-enq-input" type="text" placeholder="enquiry_id (vd: SN-0001)" style="padding:4px 8px;flex:1;min-width:140px;" />
-        <input id="plpt69-acct-input" type="text" placeholder="account_key (vd: ACCT-01)" style="padding:4px 8px;flex:1;min-width:140px;" />
-        <button id="btn-plpt69-log-triage" type="button" style="padding:5px 10px;cursor:pointer;">Ghi nh?n triage_duration_seconds</button>
-      </div>
-    </div>
-
-    <div style="background:#fff;padding:10px;border:1px solid #e2e8f0;border-radius:6px;">
-      <strong>outcome_events (T?ch bi?t ho?n to?n)</strong>
-      <div style="font-size:12px;color:#64748b;">Nh?n tr??ng th?nh sau 60 ng?y d??ng l?ch ? kh?ng tr?n v?i exposure_logs / override_logs.</div>
-      <div id="plpt69-outcome-count" style="margin-top:6px;font-weight:600;">?? ghi: 0 s? ki?n</div>
-      <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <input id="plpt69-outcome-enq" type="text" placeholder="enquiry_id cho outcome_events" style="padding:4px 8px;flex:1;min-width:160px;" />
-        <button id="btn-plpt69-record-outcome" type="button" style="padding:5px 10px;cursor:pointer;">Ghi outcome_event (60d)</button>
-      </div>
-    </div>
-  </div>
-</section>
-
-<script>
-(function () {
-  const triageStartMap = {};
-  const exposureLogs = [];
-  const outcomeEvents = [];
-
-  function markTriageStart(enquiryId) {
-    if (!enquiryId) return;
-    if (!triageStartMap[enquiryId]) {
-      triageStartMap[enquiryId] = performance.now();
-    }
-  }
-
-  function consumeTriageDurationSeconds(enquiryId) {
-    const start = triageStartMap[enquiryId];
-    if (typeof start !== "number") return 1.0;
-    delete triageStartMap[enquiryId];
-    return Math.max(0.1, Number(((performance.now() - start) / 1000).toFixed(2)));
-  }
-
-  function recordExposureBatch(items) {
-    if (!Array.isArray(items)) return;
-    const exposedAt = new Date().toISOString();
-    items.forEach((it, idx) => {
-      const enqId = it.enquiry_id || it.id || "";
-      if (enqId) markTriageStart(enqId);
-      exposureLogs.push({
-        stream: "exposure_logs",
-        enquiry_id: enqId,
-        rank: it.final_rank ?? it.rank ?? (idx + 1),
-        score_mode: it.score_mode || "RULES_FALLBACK",
-        reasons: it.reasons || [],
-        exposed_at: exposedAt,
-        isolated_from_outcome_events: true,
-      });
-    });
-    const el = document.getElementById("plpt69-exposure-count");
-    if (el) el.textContent = `?? ghi: ${exposureLogs.length} b?n ghi`;
-  }
-
-  function recordOutcomeEvent(enquiryId, maturityDays = 60) {
-    if (!enquiryId) return;
-    outcomeEvents.push({
-      stream: "outcome_events",
-      enquiry_id: enquiryId,
-      maturity_window_days: maturityDays,
-      recorded_at: new Date().toISOString(),
-      isolated_from_exposure_logs: true,
-      isolated_from_override_logs: true,
-    });
-    const el = document.getElementById("plpt69-outcome-count");
-    if (el) el.textContent = `?? ghi: ${outcomeEvents.length} s? ki?n`;
-  }
-
-  async function refreshPilotTelemetry() {
-    try {
-      const fetcher = typeof apiFetch === "function" ? apiFetch : fetch;
-      const res = await fetcher("/api/v1/pilot/telemetry");
-      if (!res.ok) {
-        const note = document.getElementById("plpt69-status-note");
-        if (note) note.textContent = `Telemetry y?u c?u vai tr? SUPERVISOR/MODEL_REVIEWER/ADMINISTRATOR (HTTP ${res.status}).`;
-        return;
-      }
-      const data = await res.json();
-      const bdays = Number(data.business_days_elapsed ?? 0);
-      const redPct = Number(data.effort_reduction_pct ?? 0);
-      const pilotMin = Number(data.pilot_minutes_per_enquiry ?? 0);
-      const baseMin = Number(data.baseline_minutes_per_enquiry ?? 6.0);
-      const slaPct = Number(data.on_time_sla_rate_pct ?? 0);
-      const conflicts = Number(data.account_assignment_conflict_count ?? 0);
-
-      document.getElementById("m-bdays").textContent = `${bdays} / 20`;
-      const redEl = document.getElementById("m-effort-red");
-      redEl.textContent = `${redPct.toFixed(1)}% (${redPct >= 20 ? "??T >=20%" : "CH?A ??T >=20%"})`;
-      document.getElementById("m-min-per-enq").textContent = `${pilotMin.toFixed(2)}m vs ${baseMin.toFixed(2)}m`;
-      document.getElementById("m-sla").textContent = `${slaPct.toFixed(1)}%`;
-      document.getElementById("m-conflicts").textContent = String(conflicts);
-    } catch (_) {
-      // B? qua n?u ch?a b?t server ? ch? ?? static
-    }
-  }
-
-  if (typeof window.fetch === "function") {
-    const origFetch = window.fetch.bind(window);
-    window.fetch = async function (input, init) {
-      const url = typeof input === "string" ? input : (input && input.url) || "";
-      const resp = await origFetch(input, init);
-      if (url.includes("/api/v1/workspace/queue") && resp.ok) {
-        try {
-          const clone = resp.clone();
-          const json = await clone.json();
-          if (Array.isArray(json.items)) recordExposureBatch(json.items);
-        } catch (_) {}
-      }
-      return resp;
-    };
-  }
-
-  document.addEventListener("DOMContentLoaded", () => {
-    document.getElementById("btn-plpt69-refresh")?.addEventListener("click", refreshPilotTelemetry);
-    document.getElementById("btn-plpt69-log-triage")?.addEventListener("click", async () => {
-      const enqId = (document.getElementById("plpt69-enq-input")?.value || "").trim();
-      const acctKey = (document.getElementById("plpt69-acct-input")?.value || "").trim();
-      const durationSec = consumeTriageDurationSeconds(enqId || "__manual__");
-      const fetcher = typeof apiFetch === "function" ? apiFetch : fetch;
-      const res = await fetcher("/api/v1/pilot/effort", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          enquiries_reviewed: 1,
-          triage_duration_seconds: durationSec,
-          account_key: acctKey || undefined,
-        }),
-      });
-      if (typeof showMessage === "function") {
-        showMessage(res.ok ? "ok" : "err", res.ok ? `?? ghi triage_duration_seconds=${durationSec}s` : "L?i ghi effort");
-      }
-      refreshPilotTelemetry();
-    });
-    document.getElementById("btn-plpt69-record-outcome")?.addEventListener("click", () => {
-      const enqId = (document.getElementById("plpt69-outcome-enq")?.value || "").trim() || "UNSPECIFIED";
-      recordOutcomeEvent(enqId, 60);
-      if (typeof showMessage === "function") {
-        showMessage("ok", `?? ghi outcome_event (60d) t?ch bi?t cho ${enqId}`);
-      }
-    });
-    refreshPilotTelemetry();
-  });
-
-  window.PLPT69_TELEMETRY = {
-    markTriageStart,
-    consumeTriageDurationSeconds,
-    recordExposureBatch,
-    recordOutcomeEvent,
-    getExposureLogs: () => exposureLogs.slice(),
-    getOutcomeEvents: () => outcomeEvents.slice(),
-    refreshPilotTelemetry,
-  };
-})();
-</script>
-
+  <script src="./app.js" defer></script>
+  <script src="./pipeline.js" defer></script>
+  <script src="./gate_g1.js" defer></script>
+  <script src="./sprint4.js" defer></script>
 </body>
 </html>
+

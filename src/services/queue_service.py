@@ -18,6 +18,8 @@ from src.models.serving_router import (
     get_active_scoring_mode,
     resolve_serving_route,
 )
+from src.security.auth import filter_records_by_auth_scope
+from src.security.incident_hold import get_active_incident_hold
 from src.rules.rules_engine import (
     RULES_LABEL,
     _parse_date,
@@ -55,13 +57,13 @@ def get_daily_capacity_k() -> int:
 
 
 def get_db_path() -> Path:
-    project_root = Path(__file__).resolve().parents[2]
-    return Path(os.getenv("DATABASE_PATH", str(project_root / "data" / "songnhat.db")))
+    from src.config.environment import get_database_path
+    return get_database_path()
 
 
 def get_quarantine_dir() -> Path:
-    project_root = Path(__file__).resolve().parents[2]
-    return Path(os.getenv("QUARANTINE_DIR", str(project_root / "data" / "quarantine")))
+    from src.config.environment import get_quarantine_dir as get_env_quarantine_dir
+    return get_env_quarantine_dir()
 
 
 def strip_vietnamese_diacritics(text: str) -> str:
@@ -71,6 +73,38 @@ def strip_vietnamese_diacritics(text: str) -> str:
     nfd = unicodedata.normalize("NFD", s)
     return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn").lower()
 
+
+
+_SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, str, int], list[dict[str, Any]]] = {}
+
+
+def _connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
+    """PLPT-67: Kết nối SQLite bật WAL mode & synchronous=NORMAL để tối ưu đọc/ghi đồng thời."""
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+    except sqlite3.Error:
+        pass
+    return conn
+
+
+def ensure_performance_indexes(conn: sqlite3.Connection) -> None:
+    """PLPT-67: Tạo index cho các bảng truy vấn chính của Workspace."""
+    index_stmts = [
+        "CREATE INDEX IF NOT EXISTS idx_clean_enquiries_id ON clean_enquiries(enquiry_id)",
+        "CREATE INDEX IF NOT EXISTS idx_clean_enquiries_acct ON clean_enquiries(account_key)",
+        "CREATE INDEX IF NOT EXISTS idx_clean_enquiries_state ON clean_enquiries(workflow_state)",
+        "CREATE INDEX IF NOT EXISTS idx_blocked_accounts_enq ON blocked_accounts(enquiry_id)",
+        "CREATE INDEX IF NOT EXISTS idx_blocked_accounts_acct ON blocked_accounts(account_key)",
+        "CREATE INDEX IF NOT EXISTS idx_staff_review_logs_enq ON staff_review_logs(enquiry_id)",
+        "CREATE INDEX IF NOT EXISTS idx_staff_override_logs_enq ON staff_override_logs(enquiry_id)",
+    ]
+    for stmt in index_stmts:
+        try:
+            conn.execute(stmt)
+        except sqlite3.Error:
+            pass
 
 def ensure_operational_tables(conn: sqlite3.Connection) -> None:
     conn.execute(
@@ -122,6 +156,7 @@ def ensure_operational_tables(conn: sqlite3.Connection) -> None:
         """
     )
 
+    ensure_performance_indexes(conn)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS daily_queue_allocations (
@@ -201,7 +236,7 @@ def load_enquiries_and_meta(now: datetime | None = None) -> tuple[
     if not db_path.exists():
         raise FileNotFoundError(f"Database not found: {db_path}")
 
-    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+    with contextlib.closing(_connect_sqlite(db_path)) as conn:
         with conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -527,7 +562,7 @@ def _get_or_create_daily_snapshot(
         if not (bool(e.get("tier0_bypass")) or bool(e.get("is_overdue_2bd")))
     ]
 
-    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+    with contextlib.closing(_connect_sqlite(db_path)) as conn:
         with conn:
             conn.row_factory = sqlite3.Row
             ensure_operational_tables(conn)
@@ -661,6 +696,9 @@ def build_workspace_queue_payload(
     include_overflow: bool = False,
     capacity_k: int | None = None,
     now: datetime | None = None,
+    auth_role: str | None = None,
+    auth_team_id: str | None = None,
+    auth_assigned_accounts: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     now_vn = now or datetime.now(VN_TZ)
     (
@@ -673,14 +711,22 @@ def build_workspace_queue_payload(
         steward_count,
     ) = load_enquiries_and_meta(now=now_vn)
     k = capacity_k if capacity_k is not None else get_daily_capacity_k()
-    route_decision = resolve_serving_route()
+    active_hold = get_active_incident_hold(get_db_path())
+    gate_g1_path = Path(__file__).resolve().parents[2] / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
+    manifest_path = Path(__file__).resolve().parents[2] / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+    route_decision = resolve_serving_route(
+        gate_g1_report=gate_g1_path if gate_g1_path.exists() else None,
+        manifest=manifest_path if manifest_path.exists() else None,
+        incident_hold_active=active_hold is not None,
+    )
     scoring_mode = route_decision.active_mode
-    fallback_reason = route_decision.fallback_reason
     quarantine_count = count_quarantine_rows()
 
-    is_stale = source_age_hours is None or source_age_hours > STALE_HOLD_HOURS
+    is_stale = (active_hold is not None) or (source_age_hours is None) or (source_age_hours > STALE_HOLD_HOURS)
     status = STALE_STATUS if is_stale else "OK"
-    if source_age_hours is None:
+    if active_hold is not None:
+        warning = f"Hàng đợi đang bị khóa khẩn cấp (SEC 08 incident_id={active_hold['incident_id']}): {active_hold['reason']}"
+    elif source_age_hours is None:
         warning = (
             "Không xác minh được độ tươi dữ liệu nguồn (tập dữ liệu rỗng hoặc thiếu/sai định dạng extraction_time). "
             "Hàng đợi tạm khóa (HOLD_STALE_DATA) để đảm bảo an toàn vận hành."
@@ -731,6 +777,14 @@ def build_workspace_queue_payload(
             "items": paged,
         }
 
+    # Quyết định PO #2 (SEC 01): Lọc theo team_id / assigned_accounts trước khi xếp hạng & trả explanation
+    enquiries = filter_records_by_auth_scope(
+        enquiries,
+        role=auth_role,
+        team_id=auth_team_id,
+        assigned_accounts=auth_assigned_accounts,
+    )
+
     # Lọc hồ sơ bị chặn khẩn cấp
     enq_by_id: dict[str, dict[str, Any]] = {}
     unblocked_enquiries: list[dict[str, Any]] = []
@@ -743,7 +797,24 @@ def build_workspace_queue_payload(
         if enq_id:
             enq_by_id[enq_id] = row
 
-    ranked = build_queue(unblocked_enquiries, now=now_vn, exclude_closed=True)
+    db_file = get_db_path()
+    db_stat = db_file.stat() if db_file.exists() else None
+    cache_key = (
+        str(db_file),
+        int(db_stat.st_mtime_ns) if db_stat else 0,
+        len(unblocked_enquiries),
+        cohort_id,
+        k,
+    )
+    is_scoped_pre = (auth_role in {"SALES_READER", "SUPERVISOR"}) and bool(auth_team_id or auth_assigned_accounts)
+    if not is_scoped_pre and cache_key in _SNAPSHOT_RANK_CACHE:
+        ranked = [dict(x) for x in _SNAPSHOT_RANK_CACHE[cache_key]]
+    else:
+        ranked = build_queue(unblocked_enquiries, now=now_vn, exclude_closed=True)
+        if not is_scoped_pre:
+            if len(_SNAPSHOT_RANK_CACHE) > 32:
+                _SNAPSHOT_RANK_CACHE.clear()
+            _SNAPSHOT_RANK_CACHE[cache_key] = [dict(x) for x in ranked]
 
     # Tính overdue 2 ngày làm việc trên toàn tập active hợp lệ
     overdue_2bd_count = 0
@@ -774,7 +845,8 @@ def build_workspace_queue_payload(
         else:
             active_candidates.append(entry)
 
-    if is_stale:
+    is_scoped_user = (auth_role in {"SALES_READER", "SUPERVISOR"}) and bool(auth_team_id or auth_assigned_accounts)
+    if is_stale or is_scoped_user:
         alloc = allocate_daily_k_slots_with_carry(
             active_candidates,
             capacity_k=k,
@@ -1026,7 +1098,7 @@ def record_workspace_review(payload: dict[str, Any], user_id: str) -> dict[str, 
     now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
 
     db_path = get_db_path()
-    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+    with contextlib.closing(_connect_sqlite(db_path)) as conn:
         with conn:
             ensure_operational_tables(conn)
             conn.execute(
@@ -1079,7 +1151,7 @@ def record_workspace_override(payload: dict[str, Any], user_id: str) -> dict[str
 
     now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
     db_path = get_db_path()
-    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+    with contextlib.closing(_connect_sqlite(db_path)) as conn:
         with conn:
             ensure_operational_tables(conn)
             conn.execute(
@@ -1101,3 +1173,4 @@ def record_workspace_override(payload: dict[str, Any], user_id: str) -> dict[str
         "overridden_at": now_iso,
         "isolated_from_outcome_events": True,
     }
+

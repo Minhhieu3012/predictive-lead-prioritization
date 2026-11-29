@@ -134,15 +134,18 @@ def compute_daily_monitoring_snapshot(
             "as_of_date": snap_date,
             "daily_volume": 0,
             "score_coverage_pct": 0.0,
-            "unscored_rate_pct": 100.0,
-            "missingness_pct": {},
-            "missingness_table": [],
-            "channel_mix_pct": {},
-            "investigation_triggered": False,
-            "recommended_fallback_to_rules": False,
-            "alerts": [],
-            "auto_retrain_enabled": False,
-            "accuracy_assessment_status": "DEFERRED_UNTIL_60D_MATURITY",
+            "unscored_count": 0,
+            "source_mix_pct": {},
+            "alerts": [
+                {
+                    "code": "VOLUME_ZERO",
+                    "detail": "Khối lượng hồ sơ trong ngày bằng 0; cần kiểm tra pipeline import.",
+                }
+            ],
+            "investigation_triggered": True,
+            "recommended_fallback_to_rules": True,
+            "auto_retrain_allowed": False,
+        "auto_retrain_enabled": False,
         }
 
     ref_map = reference_missingness_pct or load_reference_baseline(list(enquiries_df.columns))
@@ -157,43 +160,37 @@ def compute_daily_monitoring_snapshot(
     missingness_table: list[dict[str, Any]] = []
     alerts: list[dict[str, Any]] = []
 
-    for col in target_cols:
-        curr_pct = _compute_col_missing_pct(enquiries_df[col])
-        ref_pct = float(ref_map.get(col, 0.0))
-        delta_pp = round(curr_pct - ref_pct, 2)
-        breached = delta_pp >= MISSINGNESS_RISE_THRESHOLD_PP
+    for col in monitored_columns:
+        if col not in df.columns:
+            continue
+        miss_pct = round(float(_is_missing_series(df[col]).mean() * 100.0), 2)
+        missingness_pct[col] = miss_pct
+        if col in ref:
+            delta = round(miss_pct - float(ref[col]), 2)
+            missingness_delta_pp[col] = delta
+            if delta >= MISSINGNESS_RISE_THRESHOLD_PP:
+                alerts.append(
+                    {
+                        "code": "MISSINGNESS_SPIKE",
+                        "column": col,
+                        "current_pct": miss_pct,
+                        "reference_pct": float(ref[col]),
+                        "delta_pp": delta,
+                        "detail": f"Cột {col} tăng tỷ lệ thiếu +{delta:.2f} điểm phần trăm (>= {MISSINGNESS_RISE_THRESHOLD_PP}pp).",
+                    }
+                )
 
-        missingness_pct[col] = curr_pct
-        missingness_table.append({
-            "feature": col,
-            "baseline_missing_pct": ref_pct,
-            "current_missing_pct": curr_pct,
-            "delta_pp": delta_pp,
-            "is_drift_breach": breached,
-        })
+    if scored_column and scored_column in df.columns:
+        unscored_mask = _is_missing_series(df[scored_column])
+    elif "spec_completeness" in df.columns:
+        # Theo quy ước Workspace & Quyết định PO #4: thiếu hoặc 'Minimal' (không phân biệt hoa thường) bị coi là unscored
+        spec_norm = df["spec_completeness"].fillna("").astype(str).str.strip().str.lower()
+        unscored_mask = _is_missing_series(df["spec_completeness"]) | (spec_norm == "minimal")
+    else:
+        unscored_mask = pd.Series([False] * total_rows, index=df.index)
 
-        if breached:
-            alerts.append({
-                "code": "MISSINGNESS_SPIKE",
-                "spec_code": "MISSINGNESS_DRIFT_10PP",
-                "feature": col,
-                "delta_pp": delta_pp,
-                "threshold_pp": MISSINGNESS_RISE_THRESHOLD_PP,
-                "message": f"Feature '{col}' thiếu dữ liệu tăng +{delta_pp} pp (>= {MISSINGNESS_RISE_THRESHOLD_PP} pp).",
-            })
-
-    # Tính Score Coverage
-    unscored_mask = pd.Series(False, index=enquiries_df.index)
-    if "workflow_state" in enquiries_df.columns:
-        ws = enquiries_df["workflow_state"].fillna("").astype(str).str.upper()
-        unscored_mask = unscored_mask | ws.isin(["UNSCORED", "QUARANTINED"])
-    if "spec_completeness" in enquiries_df.columns:
-        sc = enquiries_df["spec_completeness"].fillna("").astype(str).str.strip().str.lower()
-        unscored_mask = unscored_mask | sc.isin(["", "null", "none", "nan", "unknown"])
-
-    scored_count = int((~unscored_mask).sum())
-    score_coverage_pct = round((scored_count / total_rows) * 100.0, 2)
-    unscored_rate_pct = round(100.0 - score_coverage_pct, 2)
+    unscored_count = int(unscored_mask.sum())
+    score_coverage_pct = round(float((total_rows - unscored_count) / total_rows * 100.0), 2)
 
     if score_coverage_pct < MIN_SCORE_COVERAGE_PCT:
         alerts.append({
@@ -228,7 +225,7 @@ def compute_daily_monitoring_snapshot(
         "alerts": alerts,
         "auto_retrain_enabled": False,
         "auto_retrain_allowed": False,
-        "accuracy_assessment_status": "DEFERRED_UNTIL_60D_MATURITY",
+        "auto_retrain_enabled": False,
     }
 
 
@@ -248,14 +245,20 @@ def assess_mature_ranking_drift(
             "unknown_mature_count": 0,
             "mature_label_coverage_pct": 0.0,
             "ranking_drift_assessable": False,
-            "reason": "DEFERRED_UNTIL_60D_MATURITY",
+            "ranking_drift_status": "DEFERRED_UNTIL_60D_MATURITY",
+            "reason": "EMPTY_COHORT",
             "auto_retrain_allowed": False,
             "auto_retrain_enabled": False,
         }
 
-    t0_parsed = pd.to_datetime(enquiries_df["t0_time"], errors="coerce", utc=True)
-    cutoff = pd.Timestamp(now_dt).tz_convert("UTC") - timedelta(days=MATURITY_DAYS)
-    mature_mask = t0_parsed.notna() & (t0_parsed <= cutoff)
+    if outcomes_df is None or outcomes_df.empty or "enquiry_id" not in outcomes_df.columns:
+        merged = enquiries_df.copy()
+        merged["label"] = "Unknown"
+    else:
+        merged = enquiries_df.merge(outcomes_df, on="enquiry_id", how="left", suffixes=("", "_out"))
+    t0_parsed = pd.to_datetime(merged["t0_time"], errors="coerce", utc=True)
+    now_utc = pd.Timestamp(now_dt).tz_convert("UTC")
+    elapsed_days = (now_utc - t0_parsed).dt.total_seconds() / 86400.0
 
     mature_enq = enquiries_df[mature_mask]
     immature_count = int((~mature_mask).sum())
@@ -280,15 +283,111 @@ def assess_mature_ranking_drift(
     unknown_count = mature_count - known_count
     label_cov = round((known_count / mature_count) * 100.0, 2)
 
+    ranking_status = (
+        "DEFERRED_UNTIL_60D_MATURITY"
+        if (not assessable or immature_count > 0)
+        else "READY_FOR_MATURE_ASSESSMENT"
+    )
+
     return {
         "status": "READY" if known_count > 0 else "DEFERRED_UNTIL_60D_MATURITY",
         "mature_eligible_count": mature_count,
         "immature_excluded_count": immature_count,
         "known_mature_count": known_count,
         "unknown_mature_count": unknown_count,
-        "mature_label_coverage_pct": label_cov,
-        "ranking_drift_assessable": known_count > 0,
-        "reason": "MATURE_60D_LABELS_AVAILABLE" if known_count > 0 else "DEFERRED_UNTIL_60D_MATURITY",
+        "mature_label_coverage_pct": coverage_pct,
+        "observed_positive_rate": positive_rate,
+        "ranking_drift_assessable": assessable,
+        "ranking_drift_status": ranking_status,
+        "reason": None if assessable else "INSUFFICIENT_MATURE_LABELS_OR_COVERAGE",
         "auto_retrain_allowed": False,
         "auto_retrain_enabled": False,
     }
+
+
+def ensure_drift_tables(conn) -> None:
+    """PLPT-71: Tạo bảng daily_drift_snapshots và drift_investigation_alerts lưu giám sát trôi dạt hằng ngày."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS daily_drift_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            as_of_date TEXT NOT NULL,
+            daily_volume INTEGER NOT NULL,
+            score_coverage_pct REAL NOT NULL,
+            unscored_count INTEGER NOT NULL,
+            missingness_json TEXT NOT NULL,
+            missingness_delta_json TEXT NOT NULL,
+            source_mix_json TEXT NOT NULL,
+            alerts_json TEXT NOT NULL,
+            investigation_triggered INTEGER NOT NULL,
+            recommended_fallback_to_rules INTEGER NOT NULL,
+            auto_retrain_allowed INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS drift_investigation_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            snapshot_id INTEGER NOT NULL,
+            as_of_date TEXT NOT NULL,
+            alert_code TEXT NOT NULL,
+            column_name TEXT,
+            detail TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'OPEN',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+def persist_daily_drift_snapshot(db_path: str, snapshot: dict[str, Any]) -> int:
+    """PLPT-71: Lưu snapshot giám sát hằng ngày và tự động ghi cảnh báo vào drift_investigation_alerts."""
+    import contextlib, json, sqlite3
+    created_at = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        with conn:
+            ensure_drift_tables(conn)
+            cur = conn.execute(
+                """
+                INSERT INTO daily_drift_snapshots (
+                    as_of_date, daily_volume, score_coverage_pct, unscored_count,
+                    missingness_json, missingness_delta_json, source_mix_json, alerts_json,
+                    investigation_triggered, recommended_fallback_to_rules,
+                    auto_retrain_allowed, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    str(snapshot["as_of_date"]),
+                    int(snapshot["daily_volume"]),
+                    float(snapshot["score_coverage_pct"]),
+                    int(snapshot["unscored_count"]),
+                    json.dumps(snapshot.get("missingness_pct", {}), ensure_ascii=False),
+                    json.dumps(snapshot.get("missingness_delta_pp", {}), ensure_ascii=False),
+                    json.dumps(snapshot.get("source_mix_pct", {}), ensure_ascii=False),
+                    json.dumps(snapshot.get("alerts", []), ensure_ascii=False),
+                    1 if snapshot.get("investigation_triggered") else 0,
+                    1 if snapshot.get("recommended_fallback_to_rules") else 0,
+                    created_at,
+                ),
+            )
+            row_id = int(cur.lastrowid)
+            for alert in snapshot.get("alerts") or []:
+                conn.execute(
+                    """
+                    INSERT INTO drift_investigation_alerts (
+                        snapshot_id, as_of_date, alert_code, column_name, detail, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?)
+                    """,
+                    (
+                        row_id,
+                        str(snapshot["as_of_date"]),
+                        str(alert.get("code") or "DRIFT_ALERT"),
+                        str(alert.get("column")) if alert.get("column") else None,
+                        str(alert.get("detail") or ""),
+                        created_at,
+                    ),
+                )
+            conn.commit()
+            return row_id

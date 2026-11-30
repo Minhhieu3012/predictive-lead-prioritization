@@ -143,6 +143,52 @@ def _get_db_path():
     return get_db_path()
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_shadow_route(
+    db_path: Path,
+    *,
+    requested_mode: str | None = None,
+) -> tuple[
+    ServingRouteDecision,
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    str | None,
+]:
+    health = get_serving_health(db_path)
+    route = resolve_serving_route(
+        requested_mode=(
+            requested_mode
+            or os.getenv("ACTIVE_SCORING_MODE", DEFAULT_SERVING_MODE).strip().upper()
+        ),
+        gate_g1_report=Path(
+            os.getenv(
+                "GATE_G1_REPORT_PATH",
+                str(PROJECT_ROOT / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"),
+            )
+        ),
+        manifest=Path(
+            os.getenv(
+                "MODEL_MANIFEST_PATH",
+                str(PROJECT_ROOT / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"),
+            )
+        ),
+        batch_error=health["batch_error"],
+        drift_fallback_triggered=bool(
+            health["drift_snapshot"]
+            and health["drift_snapshot"].get("recommended_fallback_to_rules")
+        ),
+        drift_error=health["drift_error"],
+    )
+    return (
+        route,
+        health["latest_batch"],
+        health["drift_snapshot"],
+        health["drift_error"],
+    )
+
+
 
 
 def _assert_scope_for_action(
@@ -510,9 +556,9 @@ def get_workspace_queue(
             limit=limit,
             query_text=q,
             include_overflow=include_overflow,
-            auth_role=_auth.role if _auth else None,
-            auth_team_id=_auth.team_id if _auth else None,
-            auth_assigned_accounts=_auth.assigned_accounts if _auth else (),
+            auth_role=getattr(_auth, "role", None),
+            auth_team_id=getattr(_auth, "team_id", None),
+            auth_assigned_accounts=getattr(_auth, "assigned_accounts", ()),
         )
 
         db_path = _get_db_path()

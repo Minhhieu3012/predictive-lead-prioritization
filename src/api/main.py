@@ -113,7 +113,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(monitoring_router)
+# app.include_router(monitoring_router)
 
 
 @app.middleware("http")
@@ -1153,6 +1153,9 @@ def get_monitoring_drift(
     }
 
     return {
+        "status": "DRIFT_DETECTED" if bool(snap.get("investigation_triggered", False)) else "HEALTHY",
+        "drift_detected": bool(snap.get("investigation_triggered", False)),
+        "accuracy_assessment_status": mature_status.get("status", "DEFERRED_UNTIL_60D_MATURITY"),
         **snap,
         "ranking_drift_status": mature_status.get("ranking_drift_status", "DEFERRED_UNTIL_60D_MATURITY"),
         "mature_60d_status": mature_status,

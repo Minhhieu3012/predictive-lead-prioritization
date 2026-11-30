@@ -204,7 +204,7 @@ def compute_daily_monitoring_snapshot(
 
     if scored_column and scored_column in df.columns:
         unscored_mask = df[scored_column].isna()
-    elif "workflow_state" in df.columns:
+    elif "workflow_state" in df.columns and (df["workflow_state"].fillna("").astype(str).str.strip().str.upper() == "UNSCORED").any():
         unscored_mask = df["workflow_state"].fillna("").astype(str).str.strip().str.upper() == "UNSCORED"
     elif "spec_completeness" in df.columns:
         # Theo quy ước Workspace & Quyết định PO #4: thiếu hoặc 'Minimal' (không phân biệt hoa thường) bị coi là unscored

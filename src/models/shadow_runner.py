@@ -57,24 +57,48 @@ def ensure_shadow_score_table(conn: sqlite3.Connection) -> None:
 
 
 def ensure_batch_run_table(conn: sqlite3.Connection) -> None:
-    """Tạo bảng ghi thời lượng và trạng thái chạy batch (batch_run_logs) theo SLA OPS 02."""
+    """Tạo bảng batch_run_logs theo dõi thời lượng và trạng thái chạy batch (SLA OPS 02)."""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS batch_run_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            batch_id TEXT NOT NULL,
+            batch_id TEXT,
             batch_type TEXT NOT NULL DEFAULT 'DAILY_SHADOW_REFRESH',
             status TEXT NOT NULL,
-            records_processed INTEGER NOT NULL,
-            duration_seconds REAL NOT NULL,
+            records_processed INTEGER DEFAULT 0,
+            total_records INTEGER DEFAULT 0,
+            processed_records INTEGER DEFAULT 0,
+            failed_records INTEGER NOT NULL DEFAULT 0,
+            duration_seconds REAL NOT NULL DEFAULT 0.0,
             sla_threshold_seconds REAL NOT NULL DEFAULT 900.0,
-            sla_met INTEGER NOT NULL,
+            sla_limit_seconds REAL NOT NULL DEFAULT 900.0,
+            sla_met INTEGER NOT NULL DEFAULT 1,
             model_version TEXT,
             error_message TEXT,
-            created_at TEXT NOT NULL
+            error_detail TEXT,
+            started_at TEXT,
+            finished_at TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
+    existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(batch_run_logs)").fetchall()}
+    for col, col_type in [
+        ("batch_id", "TEXT"),
+        ("records_processed", "INTEGER DEFAULT 0"),
+        ("total_records", "INTEGER DEFAULT 0"),
+        ("processed_records", "INTEGER DEFAULT 0"),
+        ("failed_records", "INTEGER NOT NULL DEFAULT 0"),
+        ("sla_threshold_seconds", "REAL NOT NULL DEFAULT 900.0"),
+        ("sla_limit_seconds", "REAL NOT NULL DEFAULT 900.0"),
+        ("error_message", "TEXT"),
+        ("error_detail", "TEXT"),
+        ("started_at", "TEXT"),
+        ("finished_at", "TEXT"),
+        ("created_at", "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"),
+    ]:
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE batch_run_logs ADD COLUMN {col} {col_type}")
 
 
 def log_batch_run(
@@ -419,27 +443,7 @@ score_shadow_batch = run_shadow_batch
 BATCH_SLA_SECONDS = 900.0  # OPS-02: <= 15 phút cho tối đa 5.000 bản ghi
 
 
-def ensure_batch_run_table(conn: sqlite3.Connection) -> None:
-    """PLPT-64: Tạo bảng batch_run_logs theo dõi thời lượng và trạng thái lô chạy ngầm."""
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS batch_run_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            batch_type TEXT NOT NULL DEFAULT 'SHADOW_SCORING',
-            status TEXT NOT NULL,
-            total_records INTEGER NOT NULL,
-            processed_records INTEGER NOT NULL,
-            failed_records INTEGER NOT NULL DEFAULT 0,
-            duration_seconds REAL NOT NULL,
-            sla_limit_seconds REAL NOT NULL DEFAULT 900.0,
-            sla_met INTEGER NOT NULL,
-            model_version TEXT NOT NULL,
-            error_detail TEXT,
-            started_at TEXT NOT NULL,
-            finished_at TEXT NOT NULL
-        )
-        """
-    )
+# ensure_batch_run_table is defined above
 
 
 def run_shadow_batch_with_audit(

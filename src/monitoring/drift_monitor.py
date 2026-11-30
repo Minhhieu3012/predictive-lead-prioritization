@@ -177,13 +177,17 @@ def compute_daily_monitoring_snapshot(
         missingness_pct[col] = miss_pct
         delta = round(miss_pct - float(ref_map.get(col, 0.0)), 2)
         missingness_delta_pp[col] = delta
+        is_breach = delta >= MISSINGNESS_RISE_THRESHOLD_PP
         missingness_table.append({
             "feature": col,
+            "baseline_missing_pct": float(ref_map.get(col, 0.0)),
+            "current_missing_pct": miss_pct,
             "missing_pct": miss_pct,
             "reference_pct": float(ref_map.get(col, 0.0)),
             "delta_pp": delta,
+            "is_drift_breach": is_breach,
         })
-        if delta >= MISSINGNESS_RISE_THRESHOLD_PP:
+        if is_breach:
             alerts.append(
                 {
                     "code": "MISSINGNESS_SPIKE",
@@ -192,6 +196,7 @@ def compute_daily_monitoring_snapshot(
                     "current_pct": miss_pct,
                     "reference_pct": float(ref_map.get(col, 0.0)),
                     "delta_pp": delta,
+                    "threshold_pp": MISSINGNESS_RISE_THRESHOLD_PP,
                     "detail": f"Cột {col} tăng tỷ lệ thiếu +{delta:.2f} điểm phần trăm (>= {MISSINGNESS_RISE_THRESHOLD_PP}pp).",
                     "message": f"Cột {col} tăng tỷ lệ thiếu +{delta:.2f} điểm phần trăm (>= {MISSINGNESS_RISE_THRESHOLD_PP}pp).",
                 }
@@ -199,6 +204,8 @@ def compute_daily_monitoring_snapshot(
 
     if scored_column and scored_column in df.columns:
         unscored_mask = df[scored_column].isna()
+    elif "workflow_state" in df.columns:
+        unscored_mask = df["workflow_state"].fillna("").astype(str).str.strip().str.upper() == "UNSCORED"
     elif "spec_completeness" in df.columns:
         # Theo quy ước Workspace & Quyết định PO #4: thiếu hoặc 'Minimal' (không phân biệt hoa thường) bị coi là unscored
         spec_norm = df["spec_completeness"].fillna("").astype(str).str.strip().str.lower()

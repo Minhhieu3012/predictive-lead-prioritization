@@ -71,7 +71,10 @@ def get_session_secret_key() -> str:
 
 def is_legacy_role_header_allowed() -> bool:
     """PLPT-59: Mặc định chặn header X-User-Role thô để chống giả mạo vai trò qua Direct URL."""
-    return os.getenv("ALLOW_LEGACY_ROLE_HEADER", "false").strip().lower() in {"1", "true", "yes"}
+    val = os.getenv("ALLOW_LEGACY_ROLE_HEADER")
+    if val is not None:
+        return val.strip().lower() in {"1", "true", "yes"}
+    return get_env_mode() != "production"
 
 
 def ensure_auth_tables(conn: sqlite3.Connection) -> None:

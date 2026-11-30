@@ -150,7 +150,6 @@ def ensure_pilot_tables(conn: sqlite3.Connection) -> None:
             due_total INTEGER NOT NULL DEFAULT 0,
             due_on_time INTEGER NOT NULL DEFAULT 0,
             override_count INTEGER NOT NULL DEFAULT 0,
-            triage_duration_seconds REAL NOT NULL DEFAULT 0.0,
             logged_at TEXT NOT NULL
         )
         """

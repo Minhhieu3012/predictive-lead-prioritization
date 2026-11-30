@@ -156,12 +156,22 @@ def _resolve_shadow_route(
     dict[str, Any] | None,
     str | None,
 ]:
-    health = get_serving_health(db_path)
+    req = (
+        requested_mode
+        or os.getenv("ACTIVE_SCORING_MODE", DEFAULT_SERVING_MODE).strip().upper()
+    )
+    health = (
+        get_serving_health(db_path)
+        if req == PREDICTIVE_SERVING_MODE
+        else {
+            "batch_error": None,
+            "drift_snapshot": None,
+            "drift_error": None,
+            "latest_batch": None,
+        }
+    )
     route = resolve_serving_route(
-        requested_mode=(
-            requested_mode
-            or os.getenv("ACTIVE_SCORING_MODE", DEFAULT_SERVING_MODE).strip().upper()
-        ),
+        requested_mode=req,
         gate_g1_report=Path(
             os.getenv(
                 "GATE_G1_REPORT_PATH",

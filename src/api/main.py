@@ -52,6 +52,7 @@ from src.monitoring.drift_monitor import assess_mature_ranking_drift, compute_da
 from src.pilot.pilot_tracker import assign_or_get_pilot_treatment, log_pilot_effort_session, record_exposure_log, summarize_pilot_20bd
 from src.models.shadow_runner import ensure_batch_run_table, ensure_shadow_score_table
 from src.security.auth import (
+    AuthContext,
     DEFAULT_SESSION_STORE,
     ensure_auth_tables,
     get_env_mode,
@@ -72,6 +73,7 @@ from src.security.incident_hold import (
     release_emergency_hold,
 )
 from src.security.rbac import (
+    VALID_ROLES,
     is_rbac_enforced_on_legacy,
     is_rbac_enforced_on_v1,
     require_roles,

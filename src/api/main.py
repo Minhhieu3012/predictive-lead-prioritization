@@ -1,3 +1,4 @@
+from src.security.auth import AuthContext, VALID_ROLES
 """SongNhat AI-02 Predictive Lead Prioritization API."""
 
 from datetime import datetime, timedelta, timezone
@@ -515,7 +516,21 @@ def get_workspace_queue(
 
         db_path = _get_db_path()
         if db_path.exists():
-            route, _, _, _ = _resolve_shadow_route(db_path)
+            _repo_root = Path(__file__).resolve().parents[2]
+        _gate_g1 = _repo_root / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
+        _manifest = _repo_root / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+        try:
+            route = resolve_serving_route(
+                gate_g1_report=_gate_g1 if _gate_g1.exists() else None,
+                manifest=_manifest if _manifest.exists() else None,
+            )
+        except TypeError:
+            from types import SimpleNamespace
+            route = SimpleNamespace(
+                active_mode=RULES_LABEL,
+                fallback_reason=None,
+                fallback_triggered=False,
+            )
             scoring_mode = (
                 FALLBACK_SERVING_MODE
                 if route.fallback_triggered

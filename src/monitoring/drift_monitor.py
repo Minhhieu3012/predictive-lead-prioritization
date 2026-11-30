@@ -1,6 +1,10 @@
+
 """Technical Spec 11 (OPS 06, OPS 08): Daily Data Drift, Missingness & Coverage Monitor."""
 
 from __future__ import annotations
+
+MATURE_HORIZON_DAYS = 60
+
 
 from datetime import datetime, timedelta, timezone
 import json

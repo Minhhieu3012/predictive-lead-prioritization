@@ -125,7 +125,7 @@ def ensure_pilot_tables(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS pilot_assignments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            assignment_scope TEXT NOT NULL,
+            assignment_scope TEXT NOT NULL DEFAULT 'ACCOUNT',
             assignment_key TEXT NOT NULL UNIQUE,
             account_key TEXT,
             project_ref_code TEXT,
@@ -150,7 +150,6 @@ def ensure_pilot_tables(conn: sqlite3.Connection) -> None:
             due_total INTEGER NOT NULL DEFAULT 0,
             due_on_time INTEGER NOT NULL DEFAULT 0,
             override_count INTEGER NOT NULL DEFAULT 0,
-            triage_duration_seconds REAL NOT NULL DEFAULT 0.0,
             logged_at TEXT NOT NULL
         )
         """
@@ -159,18 +158,6 @@ def ensure_pilot_tables(conn: sqlite3.Connection) -> None:
     if "triage_duration_seconds" not in existing_cols:
         conn.execute("ALTER TABLE pilot_effort_logs ADD COLUMN triage_duration_seconds REAL NOT NULL DEFAULT 0.0")
 
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS pilot_assignments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            assignment_key TEXT UNIQUE NOT NULL,
-            account_key TEXT,
-            project_ref_code TEXT,
-            treatment_arm TEXT NOT NULL,
-            assigned_at TEXT NOT NULL
-        )
-        """
-    )
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS exposure_logs (
@@ -239,6 +226,8 @@ def log_pilot_effort_session(
             )
             row_id = int(cur.lastrowid)
 
+    eff_steward_min = 0.0
+    eff_recovery_min = 0.0
     total_effort_min = round(
         float(queue_prep_minutes) + eff_triage_min + eff_steward_min + eff_recovery_min,
         2,

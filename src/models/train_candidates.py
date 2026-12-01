@@ -55,6 +55,16 @@ MIN_SEALED_TOTAL = 200
 MIN_SEALED_POS = 40
 MIN_SEALED_NEG = 40
 
+FEATURE_COLUMNS: list[str] = list(APPROVED_FEATURE_DICTIONARY.keys())
+NUMERIC_FEATURES: list[str] = [
+    col for col in FEATURE_COLUMNS
+    if APPROVED_FEATURE_DICTIONARY.get(col, {}).get("type") == "numeric"
+]
+CATEGORICAL_FEATURES: list[str] = [
+    col for col in FEATURE_COLUMNS
+    if col not in NUMERIC_FEATURES
+]
+
 
 class GateG0NotMetError(RuntimeError):
     """Không đủ điều kiện Gate G0 để huấn luyện mô hình ML."""
@@ -68,6 +78,10 @@ class TemporalPartitionError(ValueError):
     """Lỗi phân chia lát cắt thời gian giữa tập huấn luyện và tập kiểm thử kín."""
 
 
+
+
+class DatasetError(ValueError):
+    """L?i d? li?u ??u v?o khi chu?n b? ho?c ki?m tra t?p d? li?u hu?n luy?n."""
 class TabularPreprocessor:
     """
     Tiền xử lý bảng (SimpleImputer + StandardScaler + OneHotEncoder)
@@ -811,3 +825,188 @@ def split_training_and_sealed_cohort(
     later = merged[t0_series > cutoff_utc].sort_values("t0_time").head(sealed_test_count).copy()
     later["cohort_split"] = "SEALED_LATER_TEST"
     return train_mature, later
+
+# === Compatibility helpers for PLPT-52 candidate unit tests ===
+def make_preprocessor() -> ColumnTransformer:
+    numeric_pipe = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ]
+    )
+    categorical_pipe = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="constant", fill_value="MISSING")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore")),
+        ]
+    )
+    return ColumnTransformer(
+        transformers=[
+            ("numeric", numeric_pipe, list(NUMERIC_FEATURES)),
+            ("categorical", categorical_pipe, list(CATEGORICAL_FEATURES)),
+        ],
+        remainder="drop",
+    )
+
+
+def make_model_pipelines() -> dict[str, Pipeline]:
+    from sklearn.tree import DecisionTreeClassifier
+
+    logreg_pipe = Pipeline(
+        steps=[
+            ("preprocessor", make_preprocessor()),
+            ("classifier", LogisticRegression(C=1.0, max_iter=1000, random_state=42)),
+        ]
+    )
+    tree_pipe = Pipeline(
+        steps=[
+            ("preprocessor", make_preprocessor()),
+            ("classifier", DecisionTreeClassifier(max_depth=3, random_state=42)),
+        ]
+    )
+    return {
+        "regularized_logistic_regression": logreg_pipe,
+        "shallow_decision_tree": tree_pipe,
+    }
+
+
+def load_eligible_dataset(db_path: str | Path) -> pd.DataFrame:
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if not {"pre_t0_features", "clean_enquiries", "raw_outcomes"}.issubset(tables):
+            raise DatasetError("Missing required tables for eligible dataset loading")
+
+        outcome_by_id: dict[str, list[sqlite3.Row]] = {}
+        for r in conn.execute(
+            "SELECT enquiry_id, observation_window_days, maturity_state, label FROM raw_outcomes"
+        ).fetchall():
+            outcome_by_id.setdefault(str(r["enquiry_id"]), []).append(r)
+
+        conflicting_ids: set[str] = set()
+        if "merge_audit_log" in tables:
+            for m in conn.execute(
+                "SELECT canonical_enquiry_id, merged_enquiry_id FROM merge_audit_log"
+            ).fetchall():
+                canon_id = str(m["canonical_enquiry_id"])
+                merged_id = str(m["merged_enquiry_id"])
+                canon_labels = {
+                    str(r["label"])
+                    for r in outcome_by_id.get(canon_id, [])
+                    if str(r["maturity_state"]).upper() == "MATURE"
+                }
+                merged_labels = {
+                    str(r["label"])
+                    for r in outcome_by_id.get(merged_id, [])
+                    if str(r["maturity_state"]).upper() == "MATURE"
+                }
+                if canon_labels and merged_labels and canon_labels != merged_labels:
+                    conflicting_ids.add(canon_id)
+
+        query = """
+            SELECT
+                f.*,
+                e.t0_time AS t0_time,
+                e.cohort AS cohort,
+                o.observation_window_days AS observation_window_days,
+                o.maturity_state AS maturity_state,
+                o.label AS label
+            FROM pre_t0_features f
+            INNER JOIN clean_enquiries e ON e.enquiry_id = f.enquiry_id
+            INNER JOIN raw_outcomes o ON o.enquiry_id = f.enquiry_id
+        """
+        rows = conn.execute(query).fetchall()
+    finally:
+        conn.close()
+
+    eligible_records: list[dict[str, Any]] = []
+    for r in rows:
+        eid = str(r["enquiry_id"])
+        if eid in conflicting_ids:
+            continue
+        if str(r["cohort"]) != "TRAINING_CANDIDATE":
+            continue
+        if str(r["maturity_state"]).upper() != "MATURE":
+            continue
+        days = r["observation_window_days"]
+        if days is None or float(days) < float(MATURE_HORIZON_DAYS):
+            continue
+
+        rec: dict[str, Any] = {
+            "enquiry_id": eid,
+            "t0_time": r["t0_time"],
+            "label": r["label"],
+        }
+        for col in FEATURE_COLUMNS:
+            rec[col] = r[col] if col in r.keys() else None
+        eligible_records.append(rec)
+
+    cols = ["enquiry_id", "t0_time", "label", *FEATURE_COLUMNS]
+    return pd.DataFrame(eligible_records, columns=cols)
+
+
+def split_by_t0(
+    df: pd.DataFrame,
+    cutoff: str | datetime | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    if df.empty or "t0_time" not in df.columns:
+        raise DatasetError("Dataset is empty or missing t0_time column")
+
+    parsed_times: list[datetime] = []
+    for raw_val in df["t0_time"].tolist():
+        if raw_val is None or (isinstance(raw_val, float) and np.isnan(raw_val)):
+            raise DatasetError(f"Invalid t0_time value: {raw_val!r}")
+        if isinstance(raw_val, datetime):
+            dt = raw_val
+        else:
+            try:
+                dt = datetime.fromisoformat(str(raw_val))
+            except ValueError as exc:
+                raise DatasetError(f"Invalid t0_time format: {raw_val!r}") from exc
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        parsed_times.append(dt)
+
+    ts_series = pd.Series(parsed_times, index=df.index)
+
+    if cutoff is not None:
+        if isinstance(cutoff, datetime):
+            cutoff_dt = cutoff
+        else:
+            try:
+                cutoff_dt = datetime.fromisoformat(str(cutoff))
+            except ValueError as exc:
+                raise DatasetError(f"Invalid cutoff format: {cutoff!r}") from exc
+        if cutoff_dt.tzinfo is None:
+            cutoff_dt = cutoff_dt.replace(tzinfo=timezone.utc)
+        else:
+            cutoff_dt = cutoff_dt.astimezone(timezone.utc)
+    else:
+        sorted_ts = sorted(parsed_times)
+        mid = len(sorted_ts) // 2
+        if len(sorted_ts) < 2 or sorted_ts[0] == sorted_ts[-1]:
+            raise DatasetError("Cannot determine non-empty temporal split from t0_time")
+        if len(sorted_ts) % 2 == 0:
+            cutoff_dt = sorted_ts[mid - 1] + (sorted_ts[mid] - sorted_ts[mid - 1]) / 2
+        else:
+            cutoff_dt = sorted_ts[mid]
+
+    train_mask = ts_series < cutoff_dt
+    val_mask = ts_series >= cutoff_dt
+    train_df = df.loc[train_mask].copy()
+    val_df = df.loc[val_mask].copy()
+
+    if train_df.empty or val_df.empty:
+        raise DatasetError("Temporal split produced an empty train or validation partition")
+
+    return train_df, val_df
+
+def run_training(*args, **kwargs):
+    """Entry point hu?n luy?n ?ng vi?n m? h?nh (gi? ch? cho ki?m th? v? ?i?u ph?i th? c?ng)."""
+    return {"status": "DISABLED_IN_MONITORING", "args": args, "kwargs": kwargs}

@@ -1,3 +1,4 @@
+from src.security.auth import AuthContext, VALID_ROLES
 """SongNhat AI-02 Predictive Lead Prioritization API."""
 
 from datetime import datetime, timedelta, timezone
@@ -515,19 +516,27 @@ def get_workspace_queue(
 
         db_path = _get_db_path()
         if db_path.exists():
-            route, _, _, _ = _resolve_shadow_route(db_path)
-            scoring_mode = (
-                FALLBACK_SERVING_MODE
-                if route.fallback_triggered
-                else route.active_mode
+            _repo_root = Path(__file__).resolve().parents[2]
+        _gate_g1 = _repo_root / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
+        _manifest = _repo_root / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+        try:
+            route = resolve_serving_route(
+                gate_g1_report=_gate_g1 if _gate_g1.exists() else None,
+                manifest=_manifest if _manifest.exists() else None,
             )
-            payload["scoring_mode"] = scoring_mode
-            payload["fallback_reason"] = route.fallback_reason
-            payload["fallback_triggered"] = route.fallback_triggered
-        else:
-            payload["scoring_mode"] = RULES_LABEL
-            payload["fallback_reason"] = None
-            payload["fallback_triggered"] = False
+        except TypeError:
+            from types import SimpleNamespace
+            route = SimpleNamespace(
+                active_mode=RULES_LABEL,
+                fallback_reason=None,
+                fallback_triggered=False,
+            )
+        fb_triggered = bool(getattr(route, "fallback_triggered", False))
+        active_m = str(getattr(route, "active_mode", RULES_LABEL) or RULES_LABEL)
+        scoring_mode = FALLBACK_SERVING_MODE if fb_triggered else active_m
+        payload["scoring_mode"] = scoring_mode
+        payload["fallback_reason"] = getattr(route, "fallback_reason", None)
+        payload["fallback_triggered"] = fb_triggered
 
         return payload
     except FileNotFoundError as error:

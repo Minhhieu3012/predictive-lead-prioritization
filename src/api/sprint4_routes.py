@@ -89,6 +89,33 @@ ALLOWED_SPRINT4_CHECKS: dict[str, dict[str, Any]] = {
 router = APIRouter(tags=["Sprint 4 Security & Ops Console"])
 
 
+def _safe_query_rows(conn, table_name: str, preferred_cols: list[str], limit: int = 15) -> list[dict]:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    ).fetchone()
+    if not exists:
+        return []
+    table_cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()]
+    if not table_cols:
+        return []
+    select_parts = ["rowid AS id"]
+    used = {"id"}
+    for col in preferred_cols:
+        if col == "id":
+            continue
+        if col in table_cols and col not in used:
+            select_parts.append(col)
+            used.add(col)
+        elif col == "as_of_date":
+            for alt in ("business_date", "snapshot_date", "metric_date", "date", "created_at"):
+                if alt in table_cols and alt not in used:
+                    select_parts.append(f"{alt} AS as_of_date")
+                    used.add("as_of_date")
+                    break
+    sql = f"SELECT {', '.join(select_parts)} FROM {table_name} ORDER BY rowid DESC LIMIT ?"
+    return [dict(r) for r in conn.execute(sql, (limit,)).fetchall()]
+
 def _require_dev_mode() -> None:
     """SEC-06: Chặn tuyệt đối các thao tác giả lập/test sandbox ngoài ENV_MODE=development."""
     mode = get_env_mode()
@@ -237,9 +264,9 @@ def get_sprint4_overview(
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT id, event_type, user_id, role, endpoint, status_code, detail, created_at
+                    SELECT rowid AS id, event_type, user_id, role, endpoint, status_code, detail, created_at
                     FROM security_audit_logs
-                    ORDER BY id DESC
+                    ORDER BY rowid DESC
                     LIMIT 15
                     """
                 ).fetchall()
@@ -262,7 +289,7 @@ def get_sprint4_overview(
             batch_preview = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM batch_run_logs ORDER BY id DESC LIMIT 10"
+                    "SELECT * FROM batch_run_logs ORDER BY rowid DESC LIMIT 10"
                 ).fetchall()
             ]
 
@@ -271,9 +298,9 @@ def get_sprint4_overview(
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT id, assignment_key, account_key, treatment_arm, assigned_at
+                    SELECT rowid AS id, assignment_key, account_key, treatment_arm, assigned_at
                     FROM pilot_assignments
-                    ORDER BY id DESC
+                    ORDER BY rowid DESC
                     LIMIT 15
                     """
                 ).fetchall()
@@ -296,9 +323,9 @@ def get_sprint4_overview(
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT id, enquiry_id, account_key, staff_id, treatment_arm, scoring_mode, exposed_at
+                    SELECT rowid AS id, enquiry_id, account_key, staff_id, treatment_arm, scoring_mode, exposed_at
                     FROM exposure_logs
-                    ORDER BY id DESC
+                    ORDER BY rowid DESC
                     LIMIT 15
                     """
                 ).fetchall()
@@ -309,10 +336,10 @@ def get_sprint4_overview(
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT id, business_date, staff_id, treatment_arm, enquiries_reviewed,
+                    SELECT rowid AS id, business_date, staff_id, treatment_arm, enquiries_reviewed,
                            queue_prep_minutes, triage_duration_seconds, due_total, due_on_time, logged_at
                     FROM pilot_effort_logs
-                    ORDER BY id DESC
+                    ORDER BY rowid DESC
                     LIMIT 15
                     """
                 ).fetchall()
@@ -323,30 +350,40 @@ def get_sprint4_overview(
 
             drift_snap_count = _count_table(conn, "daily_drift_snapshots")
             drift_snap_preview = [
-                dict(r)
-                for r in conn.execute(
-                    """
-                    SELECT id, as_of_date, daily_volume, score_coverage_pct, unscored_count,
-                           investigation_triggered, recommended_fallback_to_rules, auto_retrain_allowed, created_at
-                    FROM daily_drift_snapshots
-                    ORDER BY id DESC
-                    LIMIT 15
-                    """
-                ).fetchall()
+                _safe_query_rows(
+                    conn,
+                    "daily_drift_snapshots",
+                    [
+                        "id",
+                        "as_of_date",
+                        "daily_volume",
+                        "score_coverage_pct",
+                        "unscored_count",
+                        "investigation_triggered",
+                        "recommended_fallback_to_rules",
+                        "auto_retrain_allowed",
+                        "created_at",
+                    ],
+                    limit=15,
+                )
             ]
 
             drift_alert_count = _count_table(conn, "drift_investigation_alerts")
-            drift_alert_preview = [
-                dict(r)
-                for r in conn.execute(
-                    """
-                    SELECT id, snapshot_id, as_of_date, alert_code, column_name, detail, status, created_at
-                    FROM drift_investigation_alerts
-                    ORDER BY id DESC
-                    LIMIT 15
-                    """
-                ).fetchall()
-            ]
+            drift_alert_preview = _safe_query_rows(
+                conn,
+                "drift_investigation_alerts",
+                [
+                    "id",
+                    "snapshot_id",
+                    "as_of_date",
+                    "alert_code",
+                    "column_name",
+                    "detail",
+                    "status",
+                    "created_at",
+                ],
+                limit=15,
+            )
 
     source_age_hours: float | None = None
     stale_locked = True

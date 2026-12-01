@@ -112,6 +112,16 @@ def ensure_recovery_tables(conn: sqlite3.Connection) -> None:
         """
     )
 
+    # PLPT-85: Additive migration for RPO audit; preserve existing records.
+    audit_columns = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(recovery_audit_logs)").fetchall()
+    }
+    if "rpo_age_sec" not in audit_columns:
+        conn.execute(
+            "ALTER TABLE recovery_audit_logs ADD COLUMN rpo_age_sec REAL"
+        )
+
 
 def prune_expired_backups(
     backup_dir: str | Path,
@@ -333,24 +343,38 @@ def restore_and_replay(
     now_iso = ts.isoformat()
     backup_created_dt = _read_backup_created_at(src_backup)
 
+    rpo_age_sec = None
+    if backup_created_dt is not None:
+        calculated_age = (ts - backup_created_dt).total_seconds()
+        if calculated_age >= 0:
+            rpo_age_sec = round(calculated_age, 4)
+
+    within_rpo_sla = (
+        rpo_age_sec is not None
+        and rpo_age_sec <= RPO_HOURS * 3600
+    )
+
     restriction_rows = _load_ledger_rows(restriction_ledger, table_name="blocked_accounts")
     deletion_rows = _load_ledger_rows(deletion_ledger, table_name="deletion_withdrawal_logs")
 
     # Bước 1: Đặt khóa maintenance/hold lên target DB trước khi restore & replay
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.closing(sqlite3.connect(str(dst_path))) as pre_conn:
-        with pre_conn:
-            _set_maintenance_hold(
-                pre_conn,
-                operator=operator,
-                now_iso=now_iso,
-                reason="Maintenance hold active during backup restore and restriction/deletion replay",
-            )
 
     # Bước 2: Phục hồi snapshot vào target DB (giữ trạng thái maintenance hold bên trong DB phục hồi)
     with contextlib.closing(sqlite3.connect(str(src_backup))) as src_conn:
         with contextlib.closing(sqlite3.connect(str(dst_path))) as dst_conn:
             src_conn.backup(dst_conn)
+
+    # PLPT-85: Commit maintenance hold independently of replay transaction.
+    with contextlib.closing(sqlite3.connect(str(dst_path))) as hold_conn:
+        with hold_conn:
+            ensure_recovery_tables(hold_conn)
+            hold_id = _set_maintenance_hold(
+                hold_conn,
+                operator=operator,
+                now_iso=now_iso,
+                reason="Maintenance hold remains active until recovery replay is verified",
+            )
 
     replayed_blocks_count = 0
     replayed_deletions_count = 0
@@ -362,13 +386,6 @@ def restore_and_replay(
     # Bước 3: Tái áp dụng transactionally toàn bộ restriction & deletion sau thời điểm snapshot
     with contextlib.closing(sqlite3.connect(str(dst_path))) as conn:
         with conn:
-            ensure_recovery_tables(conn)
-            hold_id = _set_maintenance_hold(
-                conn,
-                operator=operator,
-                now_iso=now_iso,
-                reason="Maintenance hold locked until restriction & deletion replay completes",
-            )
 
             for item in restriction_rows:
                 action = str(item.get("action") or "BLOCK").strip().upper()
@@ -510,16 +527,26 @@ def restore_and_replay(
 
             rto_elapsed_sec = round(max(time.perf_counter() - started, 0.001), 4)
             within_rto_sla = rto_elapsed_sec <= RTO_MAX_SECONDS
-            status = "RESTORED_AND_VERIFIED" if within_rto_sla else "RTO_SLA_BREACHED"
+            within_all_slas = within_rto_sla and within_rpo_sla
+
+            if not within_rto_sla:
+                status = "RTO_SLA_BREACHED"
+            elif rpo_age_sec is None:
+                status = "RPO_UNKNOWN"
+            elif not within_rpo_sla:
+                status = "RPO_SLA_BREACHED"
+            else:
+                status = "RESTORED_AND_VERIFIED"
 
             conn.execute(
                 """
                 INSERT INTO recovery_audit_logs (
                     drill_timestamp, operator, backup_file, checksum,
-                    rto_elapsed_sec, replayed_blocks_count, replayed_deletions_count,
+                    rto_elapsed_sec, rpo_age_sec,
+                    replayed_blocks_count, replayed_deletions_count,
                     resurfacing_records_count, status, notes
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now_iso,
@@ -527,25 +554,31 @@ def restore_and_replay(
                     str(src_backup),
                     actual_sha,
                     rto_elapsed_sec,
+                    rpo_age_sec,
                     replayed_blocks_count,
                     replayed_deletions_count,
                     resurfacing_records_count,
                     status,
                     (
+                        f"RTO within SLA: {within_rto_sla}; "
+                        f"RPO within SLA: {within_rpo_sla}; "
                         "Verified zero resurfacing records; "
                         "no promise of perfect machine unlearning from previously trained weights (SEC 07)."
                     ),
                 ),
             )
 
-            # Bước 5: Chỉ mở lại serving endpoints sau khi replay & audit log hoàn tất 100%
-            _release_maintenance_hold(
-                conn,
-                hold_id=hold_id,
-                operator=operator,
-                now_iso=now_iso,
-                note="Restore and restriction/deletion replay verified; serving endpoints unlocked.",
-            )
+            # Chỉ mở lại maintenance hold khi cả RTO và RPO đều đạt.
+            serving_endpoints_unlocked = False
+            if within_all_slas:
+                _release_maintenance_hold(
+                    conn,
+                    hold_id=hold_id,
+                    operator=operator,
+                    now_iso=now_iso,
+                    note="Restore, restriction/deletion replay, RTO and RPO verified.",
+                )
+                serving_endpoints_unlocked = True
 
     return {
         "status": status,
@@ -559,13 +592,17 @@ def restore_and_replay(
         "rto_elapsed_sec": rto_elapsed_sec,
         "rto_sla_hours": RTO_HOURS,
         "within_rto_sla": within_rto_sla,
+        "rpo_age_sec": rpo_age_sec,
+        "rpo_sla_hours": RPO_HOURS,
+        "within_rpo_sla": within_rpo_sla,
+        "within_all_slas": within_all_slas,
         "replayed_blocks_count": replayed_blocks_count,
         "replayed_blocks": replayed_blocks_count,
         "replayed_deletions_count": replayed_deletions_count,
         "replayed_deletions": replayed_deletions_count,
         "resurfacing_records_count": resurfacing_records_count,
         "locked_endpoints_during_restore": list(LOCKED_SERVING_ENDPOINTS),
-        "serving_endpoints_unlocked": True,
+        "serving_endpoints_unlocked": serving_endpoints_unlocked,
         "perfect_machine_unlearning_claimed": False,
     }
 

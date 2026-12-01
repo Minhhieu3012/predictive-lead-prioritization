@@ -79,6 +79,7 @@ from src.security.rbac import (
 )
 from src.pilot.pilot_tracker import log_pilot_effort_session, summarize_pilot_20bd
 from src.api.monitoring import router as monitoring_router
+from src.api.ops_routes import router as ops_router
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VN_TZ = timezone(timedelta(hours=7))
@@ -113,6 +114,7 @@ app.add_middleware(
 )
 
 app.include_router(monitoring_router)
+app.include_router(ops_router)
 
 
 @app.middleware("http")

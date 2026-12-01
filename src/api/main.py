@@ -531,18 +531,12 @@ def get_workspace_queue(
                 fallback_reason=None,
                 fallback_triggered=False,
             )
-            scoring_mode = (
-                FALLBACK_SERVING_MODE
-                if route.fallback_triggered
-                else route.active_mode
-            )
-            payload["scoring_mode"] = scoring_mode
-            payload["fallback_reason"] = route.fallback_reason
-            payload["fallback_triggered"] = route.fallback_triggered
-        else:
-            payload["scoring_mode"] = RULES_LABEL
-            payload["fallback_reason"] = None
-            payload["fallback_triggered"] = False
+        fb_triggered = bool(getattr(route, "fallback_triggered", False))
+        active_m = str(getattr(route, "active_mode", RULES_LABEL) or RULES_LABEL)
+        scoring_mode = FALLBACK_SERVING_MODE if fb_triggered else active_m
+        payload["scoring_mode"] = scoring_mode
+        payload["fallback_reason"] = getattr(route, "fallback_reason", None)
+        payload["fallback_triggered"] = fb_triggered
 
         return payload
     except FileNotFoundError as error:

@@ -22,7 +22,7 @@ from src.models.train_candidates import (
 def _feature_row(enquiry_id, category="A", numeric=1):
     row = {column: category for column in FEATURE_COLUMNS}
     for column in NUMERIC_FEATURES:
-        row[column] = numeric
+        row[column] = float(numeric)
     row["product_family"] = category
     row["spec_completeness"] = category
     row["industry_at_t0"] = category
@@ -86,6 +86,10 @@ def _create_test_db(path):
 
     for index, (eid, t0, cohort, days, maturity, label) in enumerate(rows):
         feature = _feature_row(eid, category=f"cat{index}", numeric=index + 1)
+        feature.setdefault("contract_days_to_due_at_t0", float(index + 1))
+        feature.setdefault("prior_enquiry_count", float(index))
+        feature.setdefault("prior_distinct_product_family_count", 1.0)
+        feature.setdefault("account_history_status", "REPEAT")
         conn.execute(
             """
             INSERT INTO pre_t0_features VALUES (

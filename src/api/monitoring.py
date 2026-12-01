@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from src.security.auth import DEFAULT_SESSION_STORE, resolve_auth_context
 import pandas as pd
 
 from src.monitoring.drift_monitor import (
@@ -32,16 +33,36 @@ def _resolve_db_path() -> Path:
 
 
 def _verify_monitoring_role(
-    x_user_role: str | None = Header(default="MODEL_REVIEWER", alias="X-User-Role"),
-    x_user_id: str | None = Header(default="system_reviewer", alias="X-User-Id"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    x_user_role: str | None = Header(default=None, alias="X-User-Role"),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ) -> dict[str, str]:
-    role = (x_user_role or "").strip().upper()
+    if authorization and authorization.strip():
+        ctx = resolve_auth_context(
+            x_user_role=x_user_role,
+            x_user_id=x_user_id,
+            authorization=authorization,
+            require_auth=True,
+            session_store=DEFAULT_SESSION_STORE,
+            db_path=_resolve_db_path(),
+        )
+        role = (ctx.role if ctx else "").strip().upper()
+        user_id = (ctx.user_id if ctx else "anonymous").strip()
+    elif x_user_role is not None:
+        role = x_user_role.strip().upper()
+        user_id = (x_user_id or "anonymous").strip()
+    else:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required to access monitoring drift endpoints.",
+        )
+
     if role not in MONITORING_ALLOWED_ROLES:
         raise HTTPException(
             status_code=403,
             detail=f"Role '{role}' is not authorized to access monitoring drift endpoints.",
         )
-    return {"role": role, "user_id": (x_user_id or "anonymous").strip()}
+    return {"role": role, "user_id": user_id}
 
 
 def _load_table_df(
@@ -130,7 +151,9 @@ def get_monitoring_drift(
 
     persist_monitoring_snapshot(db_path, snapshot, alerts)
 
+    ranking_status = mature_report.get("ranking_drift_status", acc_status)
     return {
+        **snapshot,
         "status": "DRIFT_DETECTED" if drift_detected else "HEALTHY",
         "checked_at": now_vn.replace(microsecond=0).isoformat(),
         "thresholds": {
@@ -145,7 +168,9 @@ def get_monitoring_drift(
         "auto_retrain_allowed": False,
         "auto_retrain_enabled": False,
         "accuracy_assessment_status": acc_status,
+        "ranking_drift_status": ranking_status,
         "daily_snapshot": snapshot,
         "mature_drift": mature_report,
+        "mature_60d_status": mature_report,
         "alerts": alerts,
     }

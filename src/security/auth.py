@@ -518,6 +518,12 @@ def resolve_auth_context(
         raise HTTPException(status_code=401, detail="Token phiên không hợp lệ hoặc chưa ký HMAC-SHA256.")
 
     role = (x_user_role or "").strip().upper()
+    if is_legacy_role_header_allowed():
+        ROLE_ALIASES = {
+            "STAFF": "SALES_READER",
+            "PO_OPERATOR": "SUPERVISOR",
+        }
+        role = ROLE_ALIASES.get(role, role)
     if role:
         if get_env_mode() == "production":
             raise HTTPException(

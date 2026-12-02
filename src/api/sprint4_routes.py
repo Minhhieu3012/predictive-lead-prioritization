@@ -322,31 +322,42 @@ def get_sprint4_overview(
             raw_outcomes_count = _count_table(conn, "raw_outcomes")
 
             drift_snap_count = _count_table(conn, "daily_drift_snapshots")
-            drift_snap_preview = [
-                dict(r)
-                for r in conn.execute(
-                    """
+            drift_cols = {col[1] for col in conn.execute("PRAGMA table_info(daily_drift_snapshots)").fetchall()}
+            if "id" in drift_cols:
+                drift_snap_query = """
                     SELECT id, as_of_date, daily_volume, score_coverage_pct, unscored_count,
                            investigation_triggered, recommended_fallback_to_rules, auto_retrain_allowed, created_at
                     FROM daily_drift_snapshots
                     ORDER BY id DESC
                     LIMIT 15
-                    """
-                ).fetchall()
-            ]
+                """
+            else:
+                drift_snap_query = """
+                    SELECT rowid AS id, snapshot_date AS as_of_date, daily_volume, score_coverage_pct, 0 AS unscored_count,
+                           0 AS investigation_triggered, 0 AS recommended_fallback_to_rules, 0 AS auto_retrain_allowed, created_at
+                    FROM daily_drift_snapshots
+                    ORDER BY rowid DESC
+                    LIMIT 15
+                """
+            drift_snap_preview = [dict(r) for r in conn.execute(drift_snap_query).fetchall()]
 
             drift_alert_count = _count_table(conn, "drift_investigation_alerts")
-            drift_alert_preview = [
-                dict(r)
-                for r in conn.execute(
-                    """
+            alert_cols = {col[1] for col in conn.execute("PRAGMA table_info(drift_investigation_alerts)").fetchall()}
+            if "snapshot_id" in alert_cols:
+                drift_alert_query = """
                     SELECT id, snapshot_id, as_of_date, alert_code, column_name, detail, status, created_at
                     FROM drift_investigation_alerts
                     ORDER BY id DESC
                     LIMIT 15
-                    """
-                ).fetchall()
-            ]
+                """
+            else:
+                drift_alert_query = """
+                    SELECT id, 0 AS snapshot_id, snapshot_date AS as_of_date, alert_code, feature_name AS column_name, message AS detail, status, created_at
+                    FROM drift_investigation_alerts
+                    ORDER BY id DESC
+                    LIMIT 15
+                """
+            drift_alert_preview = [dict(r) for r in conn.execute(drift_alert_query).fetchall()]
 
     source_age_hours: float | None = None
     stale_locked = True

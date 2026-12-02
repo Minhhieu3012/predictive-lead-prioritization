@@ -113,7 +113,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# app.include_router(monitoring_router)
+app.include_router(monitoring_router)
 
 
 @app.middleware("http")
@@ -1101,64 +1101,3 @@ def get_pilot_telemetry(
 
 
 # ============================================================================
-# PLPT-72: Daily Drift, Missingness & Coverage Monitoring Endpoint (OPS-06)
-# ============================================================================
-
-@app.get("/api/v1/monitoring/drift")
-def get_monitoring_drift(
-    _auth: AuthContext | None = Depends(
-        require_roles({"MODEL_REVIEWER", "ADMINISTRATOR", "SUPERVISOR", "DATA_STEWARD"}, enforce_flag_fn=is_rbac_enforced_on_v1)
-    ),
-) -> dict[str, Any]:
-    """PLPT-72 / OPS-06: Giám sát biến động khối lượng, tỷ lệ thiếu (>= 10pp), bao phủ (< 90%) và khóa cứng auto_retrain_enabled = false."""
-    db_path = get_db_path()
-    ref_path = Path(__file__).resolve().parents[2] / "artifacts" / "reference" / "drift_reference_baseline.json"
-    ref_missing: dict[str, float] = {}
-    if ref_path.exists():
-        ref_data = json.loads(ref_path.read_text(encoding="utf-8"))
-        ref_missing = {str(k): float(v) for k, v in (ref_data.get("reference_missingness_pct") or {}).items()}
-
-    enq_df = pd.DataFrame()
-    out_df = pd.DataFrame()
-    if db_path.exists():
-        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-            has_enq = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clean_enquiries'").fetchone()
-            if has_enq:
-                enq_df = pd.read_sql_query("SELECT * FROM clean_enquiries", conn)
-            has_out = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outcome_events'").fetchone()
-            if has_out:
-                out_df = pd.read_sql_query("SELECT * FROM outcome_events", conn)
-            else:
-                has_raw_out = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='raw_outcomes'").fetchone()
-                if has_raw_out:
-                    out_df = pd.read_sql_query("SELECT * FROM raw_outcomes", conn)
-
-    snap = compute_daily_monitoring_snapshot(
-        enq_df,
-        reference_missingness_pct=ref_missing,
-    )
-    if db_path.exists():
-        snap["snapshot_id"] = persist_daily_drift_snapshot(str(db_path), snap)
-
-    mature_status = assess_mature_ranking_drift(enq_df, out_df) if not enq_df.empty else {
-        "mature_eligible_count": 0,
-        "immature_excluded_count": 0,
-        "known_mature_count": 0,
-        "unknown_mature_count": 0,
-        "mature_label_coverage_pct": 0.0,
-        "ranking_drift_assessable": False,
-        "ranking_drift_status": "DEFERRED_UNTIL_60D_MATURITY",
-        "reason": "EMPTY_COHORT",
-        "auto_retrain_allowed": False,
-    }
-
-    return {
-        "status": "DRIFT_DETECTED" if bool(snap.get("investigation_triggered", False)) else "HEALTHY",
-        "drift_detected": bool(snap.get("investigation_triggered", False)),
-        "accuracy_assessment_status": mature_status.get("status", "DEFERRED_UNTIL_60D_MATURITY"),
-        **snap,
-        "ranking_drift_status": mature_status.get("ranking_drift_status", "DEFERRED_UNTIL_60D_MATURITY"),
-        "mature_60d_status": mature_status,
-        "auto_retrain_enabled": False,
-        "auto_retrain_allowed": False,
-    }

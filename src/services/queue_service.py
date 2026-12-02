@@ -720,7 +720,7 @@ def build_workspace_queue_payload(
         incident_hold_active=active_hold is not None,
     )
     scoring_mode = route_decision.active_mode
-    fallback_reason = route_decision.fallback_reason
+    fallback_reason = getattr(route_decision, "fallback_reason", None)
     quarantine_count = count_quarantine_rows()
 
     is_stale = (active_hold is not None) or (source_age_hours is None) or (source_age_hours > STALE_HOLD_HOURS)

@@ -56,49 +56,43 @@ def ensure_shadow_score_table(conn: sqlite3.Connection) -> None:
     )
 
 
-def ensure_batch_run_table(conn: sqlite3.Connection) -> None:
-    """Tạo bảng batch_run_logs theo dõi thời lượng và trạng thái chạy batch (SLA OPS 02)."""
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS batch_run_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            batch_id TEXT,
-            batch_type TEXT NOT NULL DEFAULT 'DAILY_SHADOW_REFRESH',
-            status TEXT NOT NULL,
-            records_processed INTEGER DEFAULT 0,
-            total_records INTEGER DEFAULT 0,
-            processed_records INTEGER DEFAULT 0,
-            failed_records INTEGER NOT NULL DEFAULT 0,
-            duration_seconds REAL NOT NULL DEFAULT 0.0,
-            sla_threshold_seconds REAL NOT NULL DEFAULT 900.0,
-            sla_limit_seconds REAL NOT NULL DEFAULT 900.0,
-            sla_met INTEGER NOT NULL DEFAULT 1,
-            model_version TEXT,
-            error_message TEXT,
-            error_detail TEXT,
-            started_at TEXT,
-            finished_at TEXT,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-    existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(batch_run_logs)").fetchall()}
-    for col, col_type in [
-        ("batch_id", "TEXT"),
-        ("records_processed", "INTEGER DEFAULT 0"),
-        ("total_records", "INTEGER DEFAULT 0"),
-        ("processed_records", "INTEGER DEFAULT 0"),
-        ("failed_records", "INTEGER NOT NULL DEFAULT 0"),
-        ("sla_threshold_seconds", "REAL NOT NULL DEFAULT 900.0"),
-        ("sla_limit_seconds", "REAL NOT NULL DEFAULT 900.0"),
-        ("error_message", "TEXT"),
-        ("error_detail", "TEXT"),
-        ("started_at", "TEXT"),
-        ("finished_at", "TEXT"),
-        ("created_at", "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"),
-    ]:
-        if col not in existing_cols:
-            conn.execute(f"ALTER TABLE batch_run_logs ADD COLUMN {col} {col_type}")
+def _ensure_batch_run_columns(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(batch_run_logs)").fetchall()}
+    column_defs = {
+        "batch_id": "TEXT",
+        "records_processed": "INTEGER DEFAULT 0",
+        "processed_records": "INTEGER DEFAULT 0",
+        "total_records": "INTEGER DEFAULT 0",
+        "failed_records": "INTEGER DEFAULT 0",
+        "duration_seconds": "REAL DEFAULT 0.0",
+        "sla_threshold_seconds": "REAL DEFAULT 900.0",
+        "sla_limit_seconds": "REAL DEFAULT 900.0",
+        "sla_met": "INTEGER DEFAULT 1",
+        "model_version": "TEXT DEFAULT 'unknown'",
+        "error_message": "TEXT",
+        "error_detail": "TEXT",
+        "created_at": "TEXT DEFAULT ''",
+        "started_at": "TEXT DEFAULT ''",
+        "finished_at": "TEXT DEFAULT ''",
+    }
+    for col_name, col_ddl in column_defs.items():
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE batch_run_logs ADD COLUMN {col_name} {col_ddl}")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(batch_run_logs)").fetchall()}
+    if "records_processed" in cols and "processed_records" in cols:
+        conn.execute("UPDATE batch_run_logs SET records_processed = COALESCE(records_processed, processed_records, 0)")
+        conn.execute("UPDATE batch_run_logs SET processed_records = COALESCE(processed_records, records_processed, 0)")
+    if "sla_threshold_seconds" in cols and "sla_limit_seconds" in cols:
+        conn.execute("UPDATE batch_run_logs SET sla_threshold_seconds = COALESCE(sla_threshold_seconds, sla_limit_seconds, 900.0)")
+        conn.execute("UPDATE batch_run_logs SET sla_limit_seconds = COALESCE(sla_limit_seconds, sla_threshold_seconds, 900.0)")
+    if "error_message" in cols and "error_detail" in cols:
+        conn.execute("UPDATE batch_run_logs SET error_message = COALESCE(error_message, error_detail)")
+        conn.execute("UPDATE batch_run_logs SET error_detail = COALESCE(error_detail, error_message)")
+    if "created_at" in cols and "started_at" in cols:
+        conn.execute("UPDATE batch_run_logs SET created_at = COALESCE(NULLIF(created_at, ''), started_at, '')")
+        conn.execute("UPDATE batch_run_logs SET started_at = COALESCE(NULLIF(started_at, ''), created_at, '')")
+    if "finished_at" in cols and "created_at" in cols:
+        conn.execute("UPDATE batch_run_logs SET finished_at = COALESCE(NULLIF(finished_at, ''), created_at, '')")
 
 
 def log_batch_run(
@@ -115,33 +109,43 @@ def log_batch_run(
 ) -> None:
     now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
     sla_met = int(duration_seconds <= sla_threshold_seconds and status == "SUCCESS")
+    failed_records = 1 if status in {"FAILED", "FAILED_PARTIAL"} else 0
+    ver_str = str(model_version) if model_version else "unknown"
+    dur_val = round(float(duration_seconds), 4)
+    sla_val = float(sla_threshold_seconds)
+    rec_val = int(records_processed)
+
+    col_values = {
+        "batch_id": batch_id,
+        "batch_type": batch_type,
+        "status": status,
+        "records_processed": rec_val,
+        "total_records": rec_val,
+        "processed_records": rec_val,
+        "failed_records": failed_records,
+        "duration_seconds": dur_val,
+        "sla_threshold_seconds": sla_val,
+        "sla_limit_seconds": sla_val,
+        "sla_met": sla_met,
+        "model_version": ver_str,
+        "error_message": error_message,
+        "error_detail": error_message,
+        "created_at": now_iso,
+        "started_at": now_iso,
+        "finished_at": now_iso,
+    }
 
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         with conn:
             ensure_batch_run_table(conn)
+            table_cols = [r[1] for r in conn.execute("PRAGMA table_info(batch_run_logs)").fetchall()]
+            insert_cols = [c for c in table_cols if c != "id" and c in col_values]
+            placeholders = ", ".join("?" for _ in insert_cols)
+            col_list = ", ".join(insert_cols)
             conn.execute(
-                """
-                INSERT INTO batch_run_logs (
-                    batch_id, batch_type, status, records_processed,
-                    duration_seconds, sla_threshold_seconds, sla_met,
-                    model_version, error_message, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    batch_id,
-                    batch_type,
-                    status,
-                    records_processed,
-                    round(duration_seconds, 4),
-                    sla_threshold_seconds,
-                    sla_met,
-                    model_version,
-                    error_message,
-                    now_iso,
-                ),
+                f"INSERT INTO batch_run_logs ({col_list}) VALUES ({placeholders})",
+                tuple(col_values[c] for c in insert_cols),
             )
-            conn.commit()
-
 
 def get_latest_batch_run(db_path: str | Path, batch_type: str = "DAILY_SHADOW_REFRESH") -> dict[str, Any] | None:
     p = Path(db_path)
@@ -443,7 +447,28 @@ score_shadow_batch = run_shadow_batch
 BATCH_SLA_SECONDS = 900.0  # OPS-02: <= 15 phút cho tối đa 5.000 bản ghi
 
 
-# ensure_batch_run_table is defined above
+def ensure_batch_run_table(conn: sqlite3.Connection) -> None:
+    """PLPT-64: Tạo bảng batch_run_logs theo dõi thời lượng và trạng thái lô chạy ngầm."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS batch_run_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            batch_type TEXT NOT NULL DEFAULT 'SHADOW_SCORING',
+            status TEXT NOT NULL,
+            total_records INTEGER NOT NULL,
+            processed_records INTEGER NOT NULL,
+            failed_records INTEGER NOT NULL DEFAULT 0,
+            duration_seconds REAL NOT NULL,
+            sla_limit_seconds REAL NOT NULL DEFAULT 900.0,
+            sla_met INTEGER NOT NULL,
+            model_version TEXT NOT NULL,
+            error_detail TEXT,
+            started_at TEXT NOT NULL,
+            finished_at TEXT NOT NULL
+        )
+        """
+    )
+    _ensure_batch_run_columns(conn)
 
 
 def run_shadow_batch_with_audit(

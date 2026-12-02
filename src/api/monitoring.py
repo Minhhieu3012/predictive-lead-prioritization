@@ -1,4 +1,4 @@
-"""PLPT-72 / OPS-06: Monitoring & Drift API wrapping src/monitoring/drift_monitor.py."""
+﻿"""PLPT-72 / OPS-06: Monitoring & Drift API wrapping src/monitoring/drift_monitor.py."""
 
 from datetime import datetime, timedelta, timezone
 import os
@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from src.security.auth import DEFAULT_SESSION_STORE, resolve_auth_context
 import pandas as pd
 
 from src.monitoring.drift_monitor import (
@@ -15,7 +16,7 @@ from src.monitoring.drift_monitor import (
     assess_mature_ranking_drift,
     compute_daily_monitoring_snapshot,
     load_reference_baseline,
-    persist_daily_drift_snapshot,
+    persist_monitoring_snapshot,
 )
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -31,31 +32,37 @@ def _resolve_db_path() -> Path:
     return Path("data/lead_prioritization.db")
 
 
-from src.security.auth import VALID_ROLES, resolve_auth_context
-
 def _verify_monitoring_role(
+    authorization: str | None = Header(default=None, alias="Authorization"),
     x_user_role: str | None = Header(default=None, alias="X-User-Role"),
     x_user_id: str | None = Header(default=None, alias="X-User-Id"),
-    authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> dict[str, str]:
-    role = (x_user_role or "").strip().upper()
-    if role and role not in VALID_ROLES and role not in MONITORING_ALLOWED_ROLES:
+    if authorization and authorization.strip():
+        ctx = resolve_auth_context(
+            x_user_role=x_user_role,
+            x_user_id=x_user_id,
+            authorization=authorization,
+            require_auth=True,
+            session_store=DEFAULT_SESSION_STORE,
+            db_path=_resolve_db_path(),
+        )
+        role = (ctx.role if ctx else "").strip().upper()
+        user_id = (ctx.user_id if ctx else "anonymous").strip()
+    elif x_user_role is not None:
+        role = x_user_role.strip().upper()
+        user_id = (x_user_id or "anonymous").strip()
+    else:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required to access monitoring drift endpoints.",
+        )
+
+    if role not in MONITORING_ALLOWED_ROLES:
         raise HTTPException(
             status_code=403,
             detail=f"Role '{role}' is not authorized to access monitoring drift endpoints.",
         )
-    ctx = resolve_auth_context(
-        x_user_role=x_user_role,
-        x_user_id=x_user_id,
-        authorization=authorization,
-        require_auth=True,
-    )
-    if ctx.role not in MONITORING_ALLOWED_ROLES:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Role '{ctx.role}' is not authorized to access monitoring drift endpoints.",
-        )
-    return {"role": ctx.role, "user_id": ctx.user_id}
+    return {"role": role, "user_id": user_id}
 
 
 def _load_table_df(
@@ -142,10 +149,11 @@ def get_monitoring_drift(
     drift_detected = bool(snapshot.get("investigation_triggered", False))
     acc_status = mature_report.get("status", "DEFERRED_UNTIL_60D_MATURITY")
 
-    if db_path.exists():
-        snapshot["snapshot_id"] = persist_daily_drift_snapshot(str(db_path), snapshot)
+    persist_monitoring_snapshot(db_path, snapshot, alerts)
 
+    ranking_status = mature_report.get("ranking_drift_status", acc_status)
     return {
+        **snapshot,
         "status": "DRIFT_DETECTED" if drift_detected else "HEALTHY",
         "checked_at": now_vn.replace(microsecond=0).isoformat(),
         "thresholds": {
@@ -160,10 +168,9 @@ def get_monitoring_drift(
         "auto_retrain_allowed": False,
         "auto_retrain_enabled": False,
         "accuracy_assessment_status": acc_status,
+        "ranking_drift_status": ranking_status,
         "daily_snapshot": snapshot,
         "mature_drift": mature_report,
         "mature_60d_status": mature_report,
-        "ranking_drift_status": mature_report.get("ranking_drift_status", "DEFERRED_UNTIL_60D_MATURITY"),
-        **snapshot,
         "alerts": alerts,
     }

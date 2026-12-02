@@ -160,18 +160,6 @@ def ensure_pilot_tables(conn: sqlite3.Connection) -> None:
 
     conn.execute(
         """
-        CREATE TABLE IF NOT EXISTS pilot_assignments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            assignment_key TEXT UNIQUE NOT NULL,
-            account_key TEXT,
-            project_ref_code TEXT,
-            treatment_arm TEXT NOT NULL,
-            assigned_at TEXT NOT NULL
-        )
-        """
-    )
-    conn.execute(
-        """
         CREATE TABLE IF NOT EXISTS exposure_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             enquiry_id TEXT NOT NULL,
@@ -240,6 +228,8 @@ def log_pilot_effort_session(
             )
             row_id = int(cur.lastrowid)
 
+    eff_steward_min = 0.0
+    eff_recovery_min = 0.0
     total_effort_min = round(
         float(queue_prep_minutes) + eff_triage_min + eff_steward_min + eff_recovery_min,
         2,

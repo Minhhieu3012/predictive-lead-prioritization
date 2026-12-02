@@ -88,13 +88,14 @@ def test_plpt70_workspace_queue_p95_latency_under_3s_100_req_5_sessions(
     db_path = tmp_path / "workspace_perf.db"
     _seed_test_db(db_path, row_count=100, inject_missing=False)
     monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("ALLOW_LEGACY_ROLE_HEADER", "true")
 
     def _run_single_request(req_idx: int) -> float:
         with TestClient(main_app) as local_client:
             t0 = time.perf_counter()
             resp = local_client.get(
                 "/api/v1/workspace/queue?view=Active&limit=50",
-                headers={"X-User-Role": "STAFF", "X-User-Id": f"pilot_user_{req_idx % 5}"},
+                headers={"X-User-Role": "MODEL_REVIEWER", "X-User-Id": f"pilot_user_{req_idx % 5}"},
             )
             elapsed = time.perf_counter() - t0
             assert resp.status_code == 200

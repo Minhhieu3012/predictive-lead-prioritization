@@ -582,16 +582,24 @@ async function loadMonitoringDrift() {
     return;
   }
 
+  const escapeHtml = (value) =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
   const mature = data.mature_60d_status || {};
   const rankingStatus = data.ranking_drift_status || mature.ranking_drift_status || "DEFERRED_UNTIL_60D_MATURITY";
   const sourceMixEntries = Object.entries(data.source_mix_pct || {})
-    .map(([k, v]) => `${k}: ${v}%`)
+    .map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v)}%`)
     .join(", ");
   metaEl.innerHTML = `
-    <strong>Khối lượng hằng ngày:</strong> ${data.daily_volume ?? 0} |
-    <strong>Độ bao phủ chấm điểm:</strong> ${data.score_coverage_pct}% (Ngưỡng &ge; 90%) |
-    <strong>Trạng thái đánh giá xếp hạng:</strong> <code>${rankingStatus}</code> (${mature.immature_excluded_count || 0} hồ sơ chưa chín 60 ngày) |
-    <strong>auto_retrain_enabled:</strong> <code>${String(data.auto_retrain_enabled)}</code>
+    <strong>Khối lượng hằng ngày:</strong> ${escapeHtml(data.daily_volume ?? 0)} |
+    <strong>Độ bao phủ chấm điểm:</strong> ${escapeHtml(data.score_coverage_pct)}% (Ngưỡng &ge; 90%) |
+    <strong>Trạng thái đánh giá xếp hạng:</strong> <code>${escapeHtml(rankingStatus)}</code> (${escapeHtml(mature.immature_excluded_count || 0)} hồ sơ chưa chín 60 ngày) |
+    <strong>auto_retrain_enabled:</strong> <code>${escapeHtml(String(data.auto_retrain_enabled))}</code>
     ${sourceMixEntries ? `<div style="margin-top:4px;"><strong>Cơ cấu kênh/nguồn:</strong> ${sourceMixEntries}</div>` : ""}
   `;
   if (data.alerts && data.alerts.length > 0) {
@@ -612,7 +620,7 @@ async function loadMonitoringDrift() {
       tr.style.backgroundColor = "#ffe5e5";
       tr.style.color = "#a10000";
     }
-    tr.innerHTML = `<td>${col}</td><td>${missingMap[col]}%</td><td>${delta >= 0 ? "+" : ""}${delta} pp</td><td>${isSpike ? "CẢNH BÁO (>= 10 pp)" : "Bình thường"}</td>`;
+    tr.innerHTML = `<td>${escapeHtml(col)}</td><td>${escapeHtml(missingMap[col])}%</td><td>${delta >= 0 ? "+" : ""}${escapeHtml(delta)} pp</td><td>${isSpike ? "CẢNH BÁO (&gt;= 10 pp)" : "Bình thường"}</td>`;
     tbody.appendChild(tr);
   });
 }

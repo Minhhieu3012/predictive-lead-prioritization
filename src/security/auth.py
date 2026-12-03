@@ -101,11 +101,18 @@ def ensure_auth_tables(conn: sqlite3.Connection) -> None:
             session_id TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,
             role TEXT NOT NULL,
+            team_id TEXT,
+            assigned_accounts_json TEXT NOT NULL DEFAULT '[]',
             issued_at TEXT NOT NULL,
             expires_at TEXT NOT NULL
         )
         """
     )
+    active_cols = {r[1] for r in conn.execute("PRAGMA table_info(active_sessions)").fetchall()}
+    if "team_id" not in active_cols:
+        conn.execute("ALTER TABLE active_sessions ADD COLUMN team_id TEXT")
+    if "assigned_accounts_json" not in active_cols:
+        conn.execute("ALTER TABLE active_sessions ADD COLUMN assigned_accounts_json TEXT NOT NULL DEFAULT '[]'")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS security_audit_logs (
@@ -414,10 +421,19 @@ class SessionStore:
                         )
                     conn.execute(
                         """
-                        INSERT INTO active_sessions (session_id, user_id, role, issued_at, expires_at)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO active_sessions (
+                            session_id, user_id, role, team_id, assigned_accounts_json, issued_at, expires_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (sid, norm_user, norm_role, current.isoformat(), expires_at.isoformat()),
+                        (
+                            sid,
+                            norm_user,
+                            norm_role,
+                            norm_team,
+                            json.dumps(list(norm_accts), ensure_ascii=False),
+                            current.isoformat(),
+                            expires_at.isoformat(),
+                        ),
                     )
                     conn.commit()
         else:
@@ -507,18 +523,25 @@ class SessionStore:
         if eff_db is not None and Path(eff_db).exists():
             with contextlib.closing(self._connect_db(eff_db)) as conn:
                 row = conn.execute(
-                    "SELECT user_id, role, expires_at FROM active_sessions WHERE session_id = ? LIMIT 1",
+                    "SELECT user_id, role, team_id, assigned_accounts_json, expires_at FROM active_sessions WHERE session_id = ? LIMIT 1",
                     (session_id,),
                 ).fetchone()
                 if row is not None:
-                    exp_dt = datetime.fromisoformat(str(row[2]))
+                    exp_dt = datetime.fromisoformat(str(row[4]))
                     if exp_dt.tzinfo is None:
                         exp_dt = exp_dt.replace(tzinfo=VN_TZ)
                     if exp_dt > current:
+                        try:
+                            raw_accts = json.loads(row[3] or "[]")
+                            accts_tuple = tuple(str(a).strip() for a in raw_accts if str(a).strip())
+                        except Exception:
+                            accts_tuple = ()
                         return AuthContext(
                             user_id=str(row[0]),
                             role=str(row[1]),
                             session_id=session_id,
+                            team_id=str(row[2]).strip() if row[2] else None,
+                            assigned_accounts=accts_tuple,
                         )
 
         raise HTTPException(

@@ -104,6 +104,14 @@ def _get_db_path():
     return get_db_path()
 
 
+def _assert_not_restoring() -> None:
+    if is_restore_in_progress(get_db_path()):
+        raise HTTPException(
+            status_code=503,
+            detail="HOLD_RESTORE_IN_PROGRESS: Hệ thống đang khóa API để khôi phục sao lưu và tái áp dụng lệnh chặn (OPS 07).",
+        )
+
+
 
 
 def _assert_scope_for_action(
@@ -244,6 +252,7 @@ def block_lead_or_account(
     PLPT-17: Kích hoạt chặn khẩn cấp theo enquiry_id và/hoặc account_key.
     Hồ sơ bị chặn sẽ biến mất ngay lập tức khỏi GET /api/queue và /api/v1/workspace/queue.
     """
+    _assert_not_restoring()
     enquiry_id = str(
         payload.get("enquiry_id")
         or payload.get("enquiry")
@@ -371,11 +380,7 @@ def get_queue(
     đồng thời dùng chung tầng service đọc DB, check HOLD_STALE_DATA (>24h) và lọc blocked_accounts.
     """
     try:
-        if is_restore_in_progress(get_db_path()):
-            raise HTTPException(
-                status_code=503,
-                detail="HOLD_RESTORE_IN_PROGRESS: Hệ thống đang khóa API để khôi phục sao lưu và tái áp dụng lệnh chặn (OPS 07).",
-            )
+        _assert_not_restoring()
         (
             enquiries,
             blocked_enquiries,
@@ -469,11 +474,7 @@ def get_workspace_queue(
 ) -> dict[str, Any]:
     """PLPT-24: Endpoint Workspace mới hỗ trợ phân bổ K slot, overflow ngoài Top-K, 10% exploration, overdue 2BD & tìm kiếm tiếng Việt."""
     try:
-        if is_restore_in_progress(get_db_path()):
-            raise HTTPException(
-                status_code=503,
-                detail="HOLD_RESTORE_IN_PROGRESS: Hệ thống đang khóa API để khôi phục sao lưu và tái áp dụng lệnh chặn (OPS 07).",
-            )
+        _assert_not_restoring()
         return build_workspace_queue_payload(
             view=view,
             page=page,
@@ -499,6 +500,7 @@ def post_workspace_review(
 ) -> dict[str, Any]:
     """PLPT-25: Ghi nhận ACCEPT_PRIORITY và xác minh quyền liên hệ khách hàng."""
     try:
+        _assert_not_restoring()
         _assert_scope_for_action(
             enquiry_id=str(payload.get("enquiry_id") or ""),
             account_key=str(payload.get("account_key") or ""),
@@ -523,6 +525,7 @@ def post_workspace_override(
 ) -> dict[str, Any]:
     """PLPT-25 / CF-29: Ghi nhận OVERRIDE_PRIORITY vào staff_override_logs, cô lập hoàn toàn khỏi outcome_events."""
     try:
+        _assert_not_restoring()
         _assert_scope_for_action(
             enquiry_id=str(payload.get("enquiry_id") or ""),
             account_key=str(payload.get("account_key") or ""),
@@ -1169,6 +1172,7 @@ def export_admin_audit_logs(
     PLPT-88 (SEC-01 / SEC-08): Xuất UTF-8 CSV/JSON nhật ký kiểm toán bảo mật kèm SHA-256 digest
     (đầy đủ sự kiện 401/403, block, override, fallback, batch failure; lọc sạch PII cấm & secret).
     """
+    _assert_not_restoring()
     db_path = get_db_path()
     actor = auth.user_id if auth else "ADMINISTRATOR"
     events: list[dict[str, Any]] = []

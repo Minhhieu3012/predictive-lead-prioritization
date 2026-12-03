@@ -1,4 +1,4 @@
-"""Tests cho 4 điểm hardening Sprint 5 v03: SQLite SessionStore, restore.lock 503, WAL/day cache key, CORS."""
+"""Tests cho các điểm hardening Sprint 5 v03 & v04: SQLite SessionStore scope, restore.lock 503, WAL/day cache key, CORS, XSS escape."""
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -38,6 +38,26 @@ def test_v03_multi_instance_session_store_enforces_5_concurrent_limit_429(tmp_pa
     rec6 = store1.create_session("user_6", "SALES_READER")
     assert rec6.user_id == "user_6"
     assert store2.active_session_count() == 5
+
+
+def test_v04_session_store_restores_team_id_and_assigned_accounts_from_sqlite(tmp_path: Path):
+    db_path = tmp_path / "sessions_scope.db"
+    store1 = SessionStore(max_concurrent_sessions=5, db_path=db_path)
+    store2 = SessionStore(max_concurrent_sessions=5, db_path=db_path)
+
+    rec = store1.create_session(
+        "sales_scope_01",
+        "SALES_READER",
+        team_id="TEAM_NORTH",
+        assigned_accounts=["ACCT-101", "ACCT-202"],
+    )
+    # store2 có RAM trống, buộc đọc fallback từ bảng active_sessions trong SQLite
+    assert rec.session_id not in store2._sessions
+    ctx = store2.validate_session(rec.session_id)
+    assert ctx.user_id == "sales_scope_01"
+    assert ctx.role == "SALES_READER"
+    assert ctx.team_id == "TEAM_NORTH"
+    assert ctx.assigned_accounts == ("ACCT-101", "ACCT-202")
 
 
 def test_v03_atomic_restore_lockfile_returns_503_and_cleans_up(tmp_path: Path, monkeypatch):
@@ -86,6 +106,56 @@ def test_v03_atomic_restore_lockfile_returns_503_and_cleans_up(tmp_path: Path, m
     target_db = tmp_path / "restored_lk.db"
     restore_backup_with_restriction_replay(bmeta["backup_file"], target_db, expected_sha256=bmeta["sha256"])
     assert not Path(f"{target_db}.restore.lock").exists()
+
+
+def test_v04_restore_lockfile_blocks_write_and_audit_export_with_503(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "lock_writes.db"
+    now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    create_clean_db(
+        db_path,
+        [
+            make_cf_row(
+                enquiry_id="LKW-1",
+                account_key="ACCT-LKW-1",
+                t0_time=now_iso,
+                extraction_time=now_iso,
+                feature_event_time=now_iso,
+                feature_available_at=now_iso,
+            )
+        ],
+    )
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "q"))
+    monkeypatch.setenv("ALLOW_LEGACY_ROLE_HEADER", "false")
+    DEFAULT_SESSION_STORE._sessions.clear()
+
+    client = TestClient(app)
+    tok = client.post("/auth/login", json={"user_id": "admin_lkw", "role": "ADMINISTRATOR"}).json()["token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    lock_file = Path(f"{db_path}.restore.lock")
+    lock_file.write_text("LOCKED", encoding="utf-8")
+    try:
+        r_blk_legacy = client.post("/api/block", headers=headers, json={"enquiry_id": "LKW-1"})
+        r_blk_v1 = client.post("/api/v1/workspace/block", headers=headers, json={"enquiry_id": "LKW-1"})
+        r_rev = client.post(
+            "/api/v1/workspace/review",
+            headers=headers,
+            json={"enquiry_id": "LKW-1", "contact_permission_verified": True},
+        )
+        r_ovr = client.post(
+            "/api/v1/workspace/override",
+            headers=headers,
+            json={"enquiry_id": "LKW-1", "override_reason_code": "URGENT", "justification": "Test"},
+        )
+        r_exp = client.get("/api/v1/admin/audit-logs/export", headers=headers)
+
+        for resp in (r_blk_legacy, r_blk_v1, r_rev, r_ovr, r_exp):
+            assert resp.status_code == 503
+            assert "HOLD_RESTORE_IN_PROGRESS" in resp.json()["detail"]
+    finally:
+        if lock_file.exists():
+            lock_file.unlink()
 
 
 def test_v03_snapshot_cache_key_changes_on_new_day_and_wal_update(tmp_path: Path, monkeypatch):
@@ -143,3 +213,11 @@ def test_v03_cors_allowed_origins_by_env_mode(monkeypatch):
     monkeypatch.setenv("ENV_MODE", "development")
     monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
     assert get_cors_allowed_origins() == ["*"]
+
+
+def test_v04_frontend_app_js_escapes_monitoring_html():
+    project_root = Path(__file__).resolve().parents[2]
+    app_js = (project_root / "frontend" / "app.js").read_text(encoding="utf-8")
+    assert "escapeHtml" in app_js
+    assert "escapeHtml(rankingStatus)" in app_js
+    assert "escapeHtml(col)" in app_js

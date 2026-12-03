@@ -101,7 +101,7 @@ def is_restore_in_progress(db_path: str | Path) -> bool:
     if not p.exists():
         return False
     try:
-        with contextlib.closing(sqlite3.connect(str(p))) as conn:
+        with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
             has_tbl = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_maintenance_locks'"
             ).fetchone()
@@ -186,8 +186,8 @@ def create_sqlite_backup(
     stamp = ts.strftime("%Y%m%dT%H%M%S")
     backup_file = out_dir / f"songnhat_backup_{stamp}.db"
 
-    with contextlib.closing(sqlite3.connect(str(src_path))) as src_conn:
-        with contextlib.closing(sqlite3.connect(str(backup_file))) as dst_conn:
+    with contextlib.closing(sqlite3.connect(str(src_path), timeout=30.0)) as src_conn:
+        with contextlib.closing(sqlite3.connect(str(backup_file), timeout=30.0)) as dst_conn:
             src_conn.backup(dst_conn)
 
     checksum = _sha256_file(backup_file)
@@ -243,11 +243,11 @@ def restore_backup_with_restriction_replay(
     api_locked_during_restore = lock_file.exists()
 
     try:
-        with contextlib.closing(sqlite3.connect(str(src_backup))) as src_conn:
-            with contextlib.closing(sqlite3.connect(str(dst_path))) as dst_conn:
+        with contextlib.closing(sqlite3.connect(str(src_backup), timeout=30.0)) as src_conn:
+            with contextlib.closing(sqlite3.connect(str(dst_path), timeout=30.0)) as dst_conn:
                 src_conn.backup(dst_conn)
 
-        with contextlib.closing(sqlite3.connect(str(dst_path))) as conn:
+        with contextlib.closing(sqlite3.connect(str(dst_path), timeout=30.0)) as conn:
             with conn:
                 ensure_ops_recovery_tables(conn)
                 conn.execute(
@@ -400,7 +400,7 @@ def run_recovery_drill(
     rpo_passed = rpo_hours_est <= float(RPO_HOURS)
     status = "PASSED" if (rto_passed and rpo_passed) else "FAILED"
 
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         with conn:
             ensure_ops_recovery_tables(conn)
             cur = conn.execute(

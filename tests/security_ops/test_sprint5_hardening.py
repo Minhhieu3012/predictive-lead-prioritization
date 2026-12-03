@@ -274,7 +274,8 @@ def test_v05_password_auth_on_admin_accounts_and_login(tmp_path: Path, monkeypat
 
     # 4. ENV_MODE=production bắt buộc có password_hash & SESSION_SECRET_KEY thật
     monkeypatch.setenv("ENV_MODE", "production")
-    monkeypatch.setenv("SESSION_SECRET_KEY", "prod_secret_key_at_least_32_characters_long_2026")
+    dummy_prod_secret = "test_prod_secret_" + ("0" * 24)
+    monkeypatch.setenv("SESSION_SECRET_KEY", dummy_prod_secret)
     client.post(
         "/api/v1/admin/accounts",
         headers=admin_hdr,
@@ -295,7 +296,8 @@ def test_v05_resolve_safe_dir_blocks_path_traversal_in_production(tmp_path: Path
     monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "q"))
     monkeypatch.setenv("ALLOW_LEGACY_ROLE_HEADER", "false")
     monkeypatch.setenv("ENV_MODE", "production")
-    monkeypatch.setenv("SESSION_SECRET_KEY", "prod_secret_key_at_least_32_characters_long_2026")
+    dummy_prod_secret = "test_prod_secret_" + ("0" * 24)
+    monkeypatch.setenv("SESSION_SECRET_KEY", dummy_prod_secret)
     DEFAULT_SESSION_STORE._sessions.clear()
 
     from src.security.auth import upsert_internal_account

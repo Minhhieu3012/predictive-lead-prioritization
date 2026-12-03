@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import sqlite3
+import threading
 from typing import Any
 import unicodedata
 
@@ -75,6 +76,9 @@ def strip_vietnamese_diacritics(text: str) -> str:
 
 
 
+_DB_WRITE_LOCK = threading.Lock()
+_WAL_INITIALIZED_DBS: set[str] = set()
+
 _SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, str, int, str, int], list[dict[str, Any]]] = {}
 
 
@@ -84,11 +88,17 @@ def _get_wal_mtime_ns(db_file: Path) -> int:
 
 
 def _connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
-    """PLPT-67: Kết nối SQLite bật WAL mode & synchronous=NORMAL để tối ưu đọc/ghi đồng thời."""
+    """PLPT-67: Kết nối SQLite bật WAL mode, busy_timeout=30000 & synchronous=NORMAL để tối ưu đọc/ghi đồng thời."""
+    resolved = str(Path(db_path).resolve())
     conn = sqlite3.connect(str(db_path), timeout=30.0)
     try:
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout = 30000;")
+        if resolved not in _WAL_INITIALIZED_DBS:
+            with _DB_WRITE_LOCK:
+                if resolved not in _WAL_INITIALIZED_DBS:
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    conn.execute("PRAGMA synchronous=NORMAL;")
+                    _WAL_INITIALIZED_DBS.add(resolved)
     except sqlite3.Error:
         pass
     return conn
@@ -112,6 +122,11 @@ def ensure_performance_indexes(conn: sqlite3.Connection) -> None:
             pass
 
 def ensure_operational_tables(conn: sqlite3.Connection) -> None:
+    with _DB_WRITE_LOCK:
+        _ensure_operational_tables_unlocked(conn)
+
+
+def _ensure_operational_tables_unlocked(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS blocked_accounts (
@@ -567,10 +582,11 @@ def _get_or_create_daily_snapshot(
         if not (bool(e.get("tier0_bypass")) or bool(e.get("is_overdue_2bd")))
     ]
 
-    with contextlib.closing(_connect_sqlite(db_path)) as conn:
+    with _DB_WRITE_LOCK:
+      with contextlib.closing(_connect_sqlite(db_path)) as conn:
         with conn:
             conn.row_factory = sqlite3.Row
-            ensure_operational_tables(conn)
+            _ensure_operational_tables_unlocked(conn)
 
             existing = conn.execute(
                 "SELECT * FROM daily_queue_allocations WHERE business_date = ?",

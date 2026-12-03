@@ -93,7 +93,7 @@ def activate_emergency_hold(
     deadline_dt = triggered_dt + timedelta(hours=INCIDENT_NOTIFY_SLA_HOURS)
     norm_drill_id = str(drill_id).strip() if drill_id else (f"DRILL-{triggered_dt.strftime('%Y%m%dT%H%M%S')}" if is_drill else None)
 
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         with conn:
             ensure_incident_tables(conn)
             cur = conn.execute(
@@ -145,7 +145,7 @@ def record_purchaser_notification(
     """SEC-08 (Giờ 2–4): Ghi nhận thông báo chính thức cho SongNhat và đối chiếu SLA <= 4 giờ."""
     notified_dt = _now_vn(now)
 
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         with conn:
             ensure_incident_tables(conn)
             conn.row_factory = sqlite3.Row
@@ -200,7 +200,7 @@ def release_emergency_hold(
         raise ValueError("Bắt buộc ghi rõ biên bản khắc phục trước khi mở khóa sự cố.")
     released_dt = _now_vn(now)
 
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         with conn:
             ensure_incident_tables(conn)
             conn.row_factory = sqlite3.Row
@@ -242,7 +242,7 @@ def get_active_incident_hold(db_path: str | Path, *, include_drill: bool = True)
     p = Path(db_path)
     if not p.exists():
         return None
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         with conn:
             has_table = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='incident_holds'"
@@ -287,7 +287,7 @@ def commit_local_emergency_block(
         target_acct = acct
 
     now_iso = _now_vn(now).isoformat()
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         with conn:
             ensure_incident_tables(conn)
             if target_enq is not None:
@@ -367,7 +367,7 @@ def run_4h_incident_drill(
 
     # Giờ 1–2: Chốt snapshot security_audit_logs & chặn tài khoản diễn tập
     audit_snapshot_count = 0
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         has_audit = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_audit_logs'"
         ).fetchone()

@@ -148,7 +148,7 @@ def record_security_audit_log(
     if not p.parent.exists():
         p.parent.mkdir(parents=True, exist_ok=True)
     ts = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0).isoformat()
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         with conn:
             ensure_auth_tables(conn)
             conn.execute(
@@ -168,7 +168,7 @@ def is_session_revoked(db_path: str | Path | None, session_id: str) -> bool:
     p = Path(db_path)
     if not p.exists():
         return False
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         has_tbl = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='revoked_sessions'"
         ).fetchone()
@@ -190,7 +190,7 @@ def mark_session_revoked(
     now: datetime | None = None,
 ) -> None:
     ts = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0).isoformat()
-    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
         with conn:
             ensure_auth_tables(conn)
             conn.execute(
@@ -713,7 +713,7 @@ def upsert_internal_account(
 
     p = Path(db_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         with conn:
             ensure_auth_tables(conn)
             existing = conn.execute(
@@ -756,7 +756,7 @@ def verify_internal_account_password(db_path: str | Path, user_id: str, password
     p = Path(db_path)
     if not p.exists():
         return False, False
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         has_tbl = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='internal_accounts'"
         ).fetchone()
@@ -776,7 +776,7 @@ def get_internal_account(db_path: str | Path, user_id: str) -> dict[str, Any] | 
     p = Path(db_path)
     if not p.exists():
         return None
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         has_tbl = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='internal_accounts'"
         ).fetchone()
@@ -802,7 +802,7 @@ def list_internal_accounts(db_path: str | Path) -> list[dict[str, Any]]:
     p = Path(db_path)
     if not p.exists():
         return []
-    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+    with contextlib.closing(sqlite3.connect(str(p), timeout=30.0)) as conn:
         has_tbl = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='internal_accounts'"
         ).fetchone()

@@ -89,12 +89,16 @@ def ensure_auth_tables(conn: sqlite3.Connection) -> None:
             team_id TEXT,
             assigned_accounts_json TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'ACTIVE',
+            password_hash TEXT,
             created_by TEXT DEFAULT 'ADMINISTRATOR',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
         """
     )
+    ia_cols = {r[1] for r in conn.execute("PRAGMA table_info(internal_accounts)").fetchall()}
+    if "password_hash" not in ia_cols:
+        conn.execute("ALTER TABLE internal_accounts ADD COLUMN password_hash TEXT")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS active_sessions (
@@ -654,6 +658,32 @@ def resolve_auth_context(
     return None
 
 
+def hash_password(password: str) -> str:
+    """Băm mật khẩu bằng PBKDF2-HMAC-SHA256 kèm salt ngẫu nhiên 16 byte (chỉ dùng stdlib)."""
+    raw_pw = str(password or "")
+    if not raw_pw:
+        raise ValueError("Mật khẩu không được rỗng.")
+    salt = secrets.token_hex(16)
+    iterations = 120_000
+    dk = hashlib.pbkdf2_hmac("sha256", raw_pw.encode("utf-8"), salt.encode("ascii"), iterations)
+    return f"pbkdf2_sha256${iterations}${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Kiểm tra mật khẩu theo thời gian hằng số bằng hmac.compare_digest()."""
+    if not password or not stored_hash:
+        return False
+    try:
+        scheme, iter_str, salt, expected_hex = str(stored_hash).split("$", 3)
+        if scheme != "pbkdf2_sha256":
+            return False
+        iterations = int(iter_str)
+        dk = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt.encode("ascii"), iterations)
+        return hmac.compare_digest(dk.hex(), expected_hex)
+    except Exception:
+        return False
+
+
 def upsert_internal_account(
     db_path: str | Path,
     *,
@@ -662,6 +692,7 @@ def upsert_internal_account(
     team_id: str | None = None,
     assigned_accounts: list[str] | tuple[str, ...] = (),
     status: str = "ACTIVE",
+    password: str | None = None,
     created_by: str = "ADMINISTRATOR",
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -686,7 +717,7 @@ def upsert_internal_account(
         with conn:
             ensure_auth_tables(conn)
             existing = conn.execute(
-                "SELECT user_id, created_at FROM internal_accounts WHERE user_id = ?",
+                "SELECT user_id, created_at, password_hash FROM internal_accounts WHERE user_id = ?",
                 (norm_user,),
             ).fetchone()
             if existing is None and norm_status == "ACTIVE":
@@ -699,13 +730,15 @@ def upsert_internal_account(
                         detail=f"Vượt quá giới hạn {MAX_INTERNAL_USERS} tài khoản nội bộ ACTIVE (RFP Part 2).",
                     )
             created_at = existing[1] if existing is not None else ts
+            existing_pw_hash = existing[2] if existing is not None else None
+            pw_hash = hash_password(password) if (password is not None and str(password) != "") else existing_pw_hash
             conn.execute(
                 """
                 INSERT OR REPLACE INTO internal_accounts (
-                    user_id, role, team_id, assigned_accounts_json, status, created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    user_id, role, team_id, assigned_accounts_json, status, password_hash, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (norm_user, norm_role, norm_team, json.dumps(norm_accts, ensure_ascii=False), norm_status, created_by, created_at, ts),
+                (norm_user, norm_role, norm_team, json.dumps(norm_accts, ensure_ascii=False), norm_status, pw_hash, created_by, created_at, ts),
             )
             conn.commit()
     return {
@@ -716,6 +749,27 @@ def upsert_internal_account(
         "status": norm_status,
         "updated_at": ts,
     }
+
+
+def verify_internal_account_password(db_path: str | Path, user_id: str, password: str | None) -> tuple[bool, bool]:
+    """Trả về (has_password_hash, is_valid) mà không lộ password_hash ra ngoài."""
+    p = Path(db_path)
+    if not p.exists():
+        return False, False
+    with contextlib.closing(sqlite3.connect(str(p))) as conn:
+        has_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='internal_accounts'"
+        ).fetchone()
+        if not has_tbl:
+            return False, False
+        ensure_auth_tables(conn)
+        row = conn.execute(
+            "SELECT password_hash FROM internal_accounts WHERE user_id = ? LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if row is None or not row[0]:
+            return False, False
+        return True, verify_password(str(password or ""), str(row[0]))
 
 
 def get_internal_account(db_path: str | Path, user_id: str) -> dict[str, Any] | None:

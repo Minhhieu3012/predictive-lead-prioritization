@@ -221,3 +221,105 @@ def test_v04_frontend_app_js_escapes_monitoring_html():
     assert "escapeHtml" in app_js
     assert "escapeHtml(rankingStatus)" in app_js
     assert "escapeHtml(col)" in app_js
+
+
+def test_v05_password_auth_on_admin_accounts_and_login(tmp_path: Path, monkeypatch):
+    import contextlib
+    import sqlite3
+    from src.security.auth import get_internal_account, list_internal_accounts
+
+    db_path = tmp_path / "pw_auth.db"
+    create_clean_db(db_path, [make_cf_row(enquiry_id="PW-1", account_key="ACCT-PW-1")])
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "q"))
+    monkeypatch.setenv("ALLOW_LEGACY_ROLE_HEADER", "false")
+    monkeypatch.setenv("ENV_MODE", "development")
+    DEFAULT_SESSION_STORE._sessions.clear()
+
+    client = TestClient(app)
+    admin_tok = client.post("/auth/login", json={"user_id": "admin_pw", "role": "ADMINISTRATOR"}).json()["token"]
+    admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+    # 1. Tạo tài khoản có mật khẩu qua /api/v1/admin/accounts -> không lộ password_hash
+    r_create = client.post(
+        "/api/v1/admin/accounts",
+        headers=admin_hdr,
+        json={"user_id": "sales_pw", "role": "SALES_READER", "password": "StrongPass!2026"},
+    )
+    assert r_create.status_code == 200
+    assert "password_hash" not in r_create.json()
+    assert "password_hash" not in (get_internal_account(db_path, "sales_pw") or {})
+    assert all("password_hash" not in a for a in list_internal_accounts(db_path))
+
+    # 2. Sai mật khẩu hoặc thiếu mật khẩu -> 401 & ghi AUTH_401 vào security_audit_logs
+    assert client.post("/auth/login", json={"user_id": "sales_pw", "role": "SALES_READER"}).status_code == 401
+    assert (
+        client.post(
+            "/auth/login",
+            json={"user_id": "sales_pw", "role": "SALES_READER", "password": "WrongPassword"},
+        ).status_code
+        == 401
+    )
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        cnt_401 = conn.execute("SELECT COUNT(*) FROM security_audit_logs WHERE event_type = 'AUTH_401'").fetchone()[0]
+        assert cnt_401 >= 2
+
+    # 3. Đúng mật khẩu -> 200 kèm token sn1.
+    r_ok = client.post(
+        "/auth/login",
+        json={"user_id": "sales_pw", "role": "SALES_READER", "password": "StrongPass!2026"},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["token"].startswith("sn1.")
+
+    # 4. ENV_MODE=production bắt buộc có password_hash & SESSION_SECRET_KEY thật
+    monkeypatch.setenv("ENV_MODE", "production")
+    monkeypatch.setenv("SESSION_SECRET_KEY", "prod_secret_key_at_least_32_characters_long_2026")
+    client.post(
+        "/api/v1/admin/accounts",
+        headers=admin_hdr,
+        json={"user_id": "sales_nopw", "role": "SALES_READER"},
+    )
+    assert client.post("/auth/login", json={"user_id": "sales_nopw", "role": "SALES_READER"}).status_code == 401
+    r_prod_ok = client.post(
+        "/api/v1/auth/login",
+        json={"user_id": "sales_pw", "role": "SALES_READER", "password": "StrongPass!2026"},
+    )
+    assert r_prod_ok.status_code == 200
+
+
+def test_v05_resolve_safe_dir_blocks_path_traversal_in_production(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "safe_dir.db"
+    create_clean_db(db_path, [make_cf_row(enquiry_id="SD-1", account_key="ACCT-SD-1")])
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "q"))
+    monkeypatch.setenv("ALLOW_LEGACY_ROLE_HEADER", "false")
+    monkeypatch.setenv("ENV_MODE", "production")
+    monkeypatch.setenv("SESSION_SECRET_KEY", "prod_secret_key_at_least_32_characters_long_2026")
+    DEFAULT_SESSION_STORE._sessions.clear()
+
+    from src.security.auth import upsert_internal_account
+    upsert_internal_account(db_path, user_id="admin_sd", role="ADMINISTRATOR", password="AdminProd!2026")
+
+    client = TestClient(app)
+    tok = client.post(
+        "/auth/login",
+        json={"user_id": "admin_sd", "role": "ADMINISTRATOR", "password": "AdminProd!2026"},
+    ).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    r_rec = client.post(
+        "/api/v1/ops/recovery-drill",
+        headers=hdr,
+        json={"backup_dir": "../../outside_project"},
+    )
+    assert r_rec.status_code == 400
+    assert "ngoài phạm vi dự án" in r_rec.json()["detail"]
+
+    r_inc = client.post(
+        "/api/v1/admin/incident-drill",
+        headers=hdr,
+        json={"output_dir": str(tmp_path / "outside_dir")},
+    )
+    assert r_inc.status_code == 400
+    assert "ngoài phạm vi dự án" in r_inc.json()["detail"]

@@ -42,7 +42,9 @@ from src.security.auth import (
     list_internal_accounts,
     record_security_audit_log,
     upsert_internal_account,
+    verify_internal_account_password,
 )
+import tempfile
 import csv
 import hashlib
 import io
@@ -557,16 +559,51 @@ def auth_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     team_id = str(payload.get("team_id") or "").strip() or None
     assigned_accounts = [str(a).strip() for a in (payload.get("assigned_accounts") or []) if str(a).strip()]
 
+    password = payload.get("password")
+    env_mode = get_env_mode()
     acct = get_internal_account(db_path, user_id) if user_id else None
     if acct is not None:
         if acct["status"] != "ACTIVE":
             raise HTTPException(status_code=403, detail="Tài khoản nội bộ đã bị thu hồi hoặc khóa.")
         if role and role != acct["role"]:
             raise HTTPException(status_code=403, detail="Vai trò yêu cầu không khớp danh bạ nội bộ.")
+        has_pw, pw_ok = verify_internal_account_password(db_path, user_id, password)
+        if env_mode == "production":
+            if not has_pw or not pw_ok:
+                record_security_audit_log(
+                    db_path,
+                    event_type="AUTH_401",
+                    user_id=user_id,
+                    role=acct["role"],
+                    endpoint="/auth/login",
+                    status_code=401,
+                    detail="Invalid or missing password in production mode",
+                )
+                raise HTTPException(status_code=401, detail="Sai mật khẩu hoặc tài khoản chưa thiết lập mật khẩu.")
+        elif has_pw and not pw_ok:
+            record_security_audit_log(
+                db_path,
+                event_type="AUTH_401",
+                user_id=user_id,
+                role=acct["role"],
+                endpoint="/auth/login",
+                status_code=401,
+                detail="Invalid or missing password",
+            )
+            raise HTTPException(status_code=401, detail="Sai mật khẩu hoặc thiếu mật khẩu.")
         role = acct["role"]
         team_id = acct["team_id"]
         assigned_accounts = acct["assigned_accounts"]
-    elif _os.getenv("REQUIRE_ACCOUNT_DIRECTORY", "false").strip().lower() in {"1", "true", "yes"} or get_env_mode() == "production":
+    elif _os.getenv("REQUIRE_ACCOUNT_DIRECTORY", "false").strip().lower() in {"1", "true", "yes"} or env_mode == "production":
+        record_security_audit_log(
+            db_path,
+            event_type="AUTH_401",
+            user_id=user_id,
+            role=role,
+            endpoint="/auth/login",
+            status_code=401,
+            detail="Account not found in internal directory",
+        )
         raise HTTPException(status_code=401, detail="Tài khoản chưa được ADMINISTRATOR cấp trong danh bạ nội bộ.")
 
     ttl_raw = payload.get("ttl_minutes")
@@ -903,6 +940,7 @@ def post_admin_accounts(
         team_id=payload.get("team_id"),
         assigned_accounts=payload.get("assigned_accounts") or [],
         status=str(payload.get("status") or "ACTIVE"),
+        password=payload.get("password"),
         created_by=auth.user_id if auth else "ADMINISTRATOR",
     )
     record_security_audit_log(
@@ -1093,6 +1131,29 @@ def _sanitize_audit_event(evt: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _resolve_safe_dir(raw_path: Any, default_dir: Path, project_root: Path) -> Path:
+    """Defense-in-Depth: Chặn path traversal ra ngoài phạm vi cho phép."""
+    if raw_path is None or str(raw_path).strip() == "":
+        return default_dir.resolve()
+    p_raw = Path(str(raw_path).strip()).expanduser()
+    proj_resolved = project_root.resolve()
+    candidate = p_raw.resolve() if p_raw.is_absolute() else (proj_resolved / p_raw).resolve()
+    if get_env_mode() == "production":
+        allowed_roots = [proj_resolved]
+    else:
+        allowed_roots = [
+            proj_resolved,
+            get_db_path().resolve().parent,
+            Path(tempfile.gettempdir()).resolve(),
+        ]
+    if not any(candidate.is_relative_to(root) for root in allowed_roots):
+        raise HTTPException(
+            status_code=400,
+            detail="Đường dẫn thư mục không hợp lệ (ngoài phạm vi dự án).",
+        )
+    return candidate
+
+
 @app.post("/api/v1/ops/recovery-drill")
 def post_ops_recovery_drill(
     payload: dict[str, Any] = Body(default={}),
@@ -1106,7 +1167,7 @@ def post_ops_recovery_drill(
         raise HTTPException(status_code=503, detail=f"Database not found: {db_path}")
 
     project_root = Path(__file__).resolve().parents[2]
-    backup_dir = Path(str(payload.get("backup_dir") or (project_root / "data" / "backups")))
+    backup_dir = _resolve_safe_dir(payload.get("backup_dir"), project_root / "data" / "backups", project_root)
     restriction_events = payload.get("restriction_events") or []
     actor = auth.user_id if auth else "ADMINISTRATOR"
 
@@ -1138,7 +1199,7 @@ def post_admin_incident_drill(
     """PLPT-87 (SEC-08): Chạy diễn tập sự cố 4 giờ (is_drill=True) và xuất incident_drill_report.json/.md."""
     db_path = get_db_path()
     project_root = Path(__file__).resolve().parents[2]
-    out_dir = Path(str(payload.get("output_dir") or (project_root / "artifacts" / "gate_g3")))
+    out_dir = _resolve_safe_dir(payload.get("output_dir"), project_root / "artifacts" / "gate_g3", project_root)
     actor = auth.user_id if auth else "ADMINISTRATOR"
     res = run_4h_incident_drill(
         db_path,

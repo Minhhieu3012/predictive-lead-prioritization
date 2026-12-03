@@ -456,10 +456,11 @@ function initWorkspaceEvents() {
   document.getElementById("btn-login").addEventListener("click", async () => {
     const role = document.getElementById("login-role").value;
     const userId = document.getElementById("login-userid").value.trim() || "sales_01";
+    const password = document.getElementById("login-password")?.value || "";
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: userId, role }),
+      body: JSON.stringify({ user_id: userId, role, password }),
     });
     const data = await res.json();
     if (!res.ok) {

@@ -187,8 +187,8 @@ async function loadSprint4Console() {
     renderS4Table(
       "s4-batch-body",
       sh.batch_run_logs_preview,
-      ["id", "run_type", "scoring_mode", "status", "rows_processed", "started_at"],
-      "Chưa có phiên chạy batch nào trong batch_run_logs."
+      ["id", "batch_type", "status", "processed_records", "duration_seconds", "sla_met", "model_version", "started_at"],
+      "Chưa có phiên chạy batch nào trong batch_run_logs. Hãy bấm '[DEV] 2.2 Chạy Shadow Batch'."
     );
 
     // Bước 3: Pilot 20BD & Isolation
@@ -433,6 +433,36 @@ async function handleS4SecurityReadiness() {
     await loadSprint4Console();
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function handleS4RunShadowBatch() {
+  const btn = document.getElementById("btn-s4-run-shadow-batch");
+  if (btn) btn.disabled = true;
+  setS4ConsoleOutput("Đang chạy Shadow Batch có kiểm toán...", "Hệ thống đang chấm điểm ngầm (không đọc outcome_events, không hiển thị lên UI Sales)...", null);
+  try {
+    const res = await apiFetch("/api/v1/dev-sandbox/run-shadow-batch", {
+      method: "POST",
+      body: JSON.stringify({ simulate_partial_failure: false }),
+    });
+    const data = await res.json();
+    setS4ConsoleOutput(
+      `POST /api/v1/dev-sandbox/run-shadow-batch -> ${data.status || res.status}`,
+      JSON.stringify(data, null, 2),
+      res.ok && data.status === "SUCCESS"
+    );
+    if (!res.ok) {
+      setS4Msg("s4-step2-msg", "err", `HTTP ${res.status}: ${data.detail || "Không chạy được Shadow Batch."}`);
+      return;
+    }
+    setS4Msg(
+      "s4-step2-msg",
+      "ok",
+      `Shadow Batch hoàn tất (${nowClockVi()}): status=${data.status}, processed=${data.processed_records} hồ sơ, thời lượng=${data.duration_seconds}s (SLA <= ${data.sla_limit_seconds}s: ${data.sla_met ? "ĐẠT" : "LỖI"}), model=${data.model_version}.`
+    );
+    await loadSprint4Console();
+  } finally {
+    if (btn) btn.disabled = !s4DevSandboxEnabled;
   }
 }
 
@@ -728,6 +758,7 @@ function initSprint4ConsoleEvents() {
 
   // Bước 2: PLPT-56
   bind("btn-s4-test-plpt56", () => handleRunSprint4Check("btn-s4-test-plpt56", "plpt56_shadow", "s4-step2-msg"));
+  bind("btn-s4-run-shadow-batch", handleS4RunShadowBatch);
   bind("btn-s4-shadow-summary", handleS4ShadowSummary);
   bind("btn-s4-shadow-fb-drift", () => handleS4ShadowFallback(true, true));
   bind("btn-s4-shadow-fb-ctrl", () => handleS4ShadowFallback(false, false));

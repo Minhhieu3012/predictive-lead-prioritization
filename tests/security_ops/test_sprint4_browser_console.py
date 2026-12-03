@@ -90,10 +90,20 @@ def test_sprint4_browser_console_end_to_end_and_security_guards(tmp_path: Path, 
     assert len(r_ready.json()["vn_legal_compliance"]["instruments"]) == 6
     assert r_ready.json()["sales_training_status"]["status"] == "COMPLETED_PILOT_BRIEFING"
 
-    # 4) Bước 2.2 (PLPT-56): Shadow Summary & Fallback
+    # 4) Bước 2.2 (PLPT-56): Chạy Shadow Batch có kiểm toán -> Shadow Summary & Fallback
+    r_sb = client.post("/api/v1/dev-sandbox/run-shadow-batch", headers=admin_hdr, json={})
+    assert r_sb.status_code == 200
+    sb = r_sb.json()
+    assert sb["status"] == "SUCCESS"
+    assert sb["processed_records"] > 0
+    assert sb["sla_met"] is True
+    assert sb["scores_persisted"] is True
+
     r_sh = client.get("/api/v1/shadow/summary", headers=admin_hdr)
     assert r_sh.status_code == 200
     assert r_sh.json()["serving_route"]["rules_only_enforced"] is True
+    assert r_sh.json()["shadow_score_logs_count"] == sb["processed_records"]
+    assert r_sh.json()["latest_batch_run"]["status"] == "SUCCESS"
 
     r_fb = client.post(
         "/api/v1/shadow/fallback",
@@ -183,6 +193,7 @@ def test_sprint4_browser_console_end_to_end_and_security_guards(tmp_path: Path, 
     monkeypatch.setenv("ENV_MODE", "production")
     r_prod_ov = client.get("/api/v1/sprint4/overview", headers=admin_hdr)
     assert r_prod_ov.status_code == 200 and r_prod_ov.json()["dev_sandbox_enabled"] is False
+    assert client.post("/api/v1/dev-sandbox/run-shadow-batch", headers=admin_hdr, json={}).status_code == 403
     assert client.post("/api/v1/dev-sandbox/simulate-drift", headers=admin_hdr, json={}).status_code == 403
     assert client.post("/api/v1/dev-sandbox/restore-clean-drift", headers=admin_hdr).status_code == 403
     assert (

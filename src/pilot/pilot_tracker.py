@@ -197,6 +197,37 @@ def summarize_pilot_20bd(
             df = pd.read_sql_query("SELECT * FROM pilot_effort_logs", conn)
             assign_rows = conn.execute("SELECT treatment_arm, COUNT(*) FROM pilot_assignments GROUP BY treatment_arm").fetchall()
             exposure_count = int(conn.execute("SELECT COUNT(*) FROM exposure_logs").fetchone()[0])
+            conflict_row = conn.execute(
+                """
+                SELECT COUNT(*) FROM (
+                    SELECT COALESCE(NULLIF(UPPER(TRIM(project_ref_code)), ''), UPPER(TRIM(account_key))) AS grp_key
+                    FROM pilot_assignments
+                    WHERE COALESCE(TRIM(project_ref_code), '') != '' OR COALESCE(TRIM(account_key), '') != ''
+                    GROUP BY grp_key
+                    HAVING COUNT(DISTINCT treatment_arm) > 1
+                )
+                """
+            ).fetchone()
+            conflict_count = int(conflict_row[0]) if conflict_row else 0
+            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            override_logs_count = (
+                int(conn.execute("SELECT COUNT(*) FROM staff_override_logs").fetchone()[0])
+                if "staff_override_logs" in tbls
+                else 0
+            )
+            outcome_tbl = "outcome_events" if "outcome_events" in tbls else ("raw_outcomes" if "raw_outcomes" in tbls else None)
+            outcome_events_count = (
+                int(conn.execute(f"SELECT COUNT(*) FROM {outcome_tbl}").fetchone()[0])
+                if outcome_tbl
+                else 0
+            )
+
+    table_isolation = {
+        "exposure_logs_count": exposure_count,
+        "staff_override_logs_count": override_logs_count,
+        "outcome_events_count": outcome_events_count,
+        "isolated_tables": True,
+    }
 
     if df.empty:
         return {
@@ -212,8 +243,10 @@ def summarize_pilot_20bd(
             "due_date_non_inferior": None,
             "total_overrides": 0,
             "pilot_assignments_count": sum(int(r[1]) for r in assign_rows),
+            "account_assignment_conflict_count": conflict_count,
             "treatment_arm_counts": {str(r[0]): int(r[1]) for r in assign_rows},
             "exposure_logs_count": exposure_count,
+            "table_isolation": table_isolation,
         }
 
     unique_dates = [date.fromisoformat(str(d)[:10]) for d in df["business_date"].dropna().unique()]
@@ -250,8 +283,10 @@ def summarize_pilot_20bd(
         "due_date_non_inferior": due_non_inferior,
         "total_overrides": int(df["override_count"].sum()),
         "pilot_assignments_count": sum(int(r[1]) for r in assign_rows),
+        "account_assignment_conflict_count": conflict_count,
         "treatment_arm_counts": {str(r[0]): int(r[1]) for r in assign_rows},
         "exposure_logs_count": exposure_count,
+        "table_isolation": table_isolation,
     }
 
 

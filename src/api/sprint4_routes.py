@@ -12,7 +12,12 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from src.ingest import csv_validator, deduplicator
-from src.models.shadow_runner import ensure_batch_run_table, ensure_shadow_score_table
+from src.models.shadow_runner import (
+    ensure_batch_run_table,
+    ensure_shadow_score_table,
+    run_shadow_batch_with_audit,
+)
+from src.models.train_candidates import train_candidate_models
 from src.monitoring.drift_monitor import ensure_drift_tables
 from src.pilot.pilot_tracker import ensure_pilot_tables
 from src.security.auth import AuthContext, ensure_auth_tables, get_env_mode, record_security_audit_log
@@ -26,6 +31,8 @@ from src.services.queue_service import (
     get_quarantine_dir,
     load_enquiries_and_meta,
 )
+
+import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_EXAMPLE_PATH = PROJECT_ROOT / ".env.example"
@@ -55,7 +62,7 @@ ALLOWED_SPRINT4_CHECKS: dict[str, dict[str, Any]] = {
     "plpt57_pilot_perf": {
         "label": "PLPT-57: pytest test_plpt57_pilot_and_perf.py (100 req / 5 luồng, p95 <= 3.0s)",
         "kind": "pytest",
-        "args": ["tests/workspace_pilot/test_plpt57_pilot_and_perf.py", "-v", "--tb=short"],
+        "args": ["tests/workspace_pilot/test_plpt57_pilot_and_perf.py", "-v", "-s", "--tb=short"],
     },
     "plpt58_drift_only": {
         "label": "PLPT-58: pytest test_plpt58_drift_and_ops.py -k drift (Ranh giới Sprint 4)",
@@ -406,6 +413,69 @@ def get_sprint4_overview(
             "drift_investigation_alerts_preview": drift_alert_preview,
         },
     }
+
+
+@router.post("/api/v1/dev-sandbox/run-shadow-batch")
+def dev_run_shadow_batch(
+    payload: dict[str, Any] = Body(default={}),
+    auth: AuthContext | None = Depends(
+        require_roles(
+            {"SUPERVISOR", "MODEL_REVIEWER", "ADMINISTRATOR"},
+            enforce_flag_fn=is_rbac_enforced_on_v1,
+        )
+    ),
+) -> dict[str, Any]:
+    """[DEV ONLY] Bước 2 (PLPT-56): Chạy shadow_runner có kiểm toán để ghi shadow_score_logs & batch_run_logs (đo duration_seconds <= 900s)."""
+    _require_dev_mode()
+    db_path = get_db_path()
+    if not db_path.exists():
+        raise HTTPException(status_code=400, detail="Database chưa tồn tại.")
+
+    manifest_path = PROJECT_ROOT / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=400, detail="Không tìm thấy artifacts/models/plpt-logreg-v1.0.0/manifest.json.")
+
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        has_clean = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='clean_enquiries'"
+        ).fetchone()
+        has_out = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='raw_outcomes'"
+        ).fetchone()
+        if not has_clean or not has_out:
+            raise HTTPException(status_code=400, detail="Thiếu bảng clean_enquiries hoặc raw_outcomes; hãy nạp CSV & Deduplicate trước.")
+        enq_df = pd.read_sql_query("SELECT * FROM clean_enquiries", conn).fillna("")
+        out_df = pd.read_sql_query("SELECT * FROM raw_outcomes", conn).fillna("")
+
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    cutoff = str(manifest_data.get("training_cutoff_t0") or "2026-08-31T23:59:59+07:00")
+    trained = train_candidate_models(
+        enq_df,
+        out_df,
+        training_cutoff_t0=cutoff,
+        artifact_dir=None,
+        enforce_g0_gate=False,
+        data_origin="SYNTHETIC",
+    )
+
+    simulate_partial = bool(payload.get("simulate_partial_failure", False))
+    res = run_shadow_batch_with_audit(
+        db_path=db_path,
+        manifest_path=manifest_path,
+        model=trained["logreg"],
+        preprocessor=trained["preprocessor"],
+        simulate_partial_failure=simulate_partial,
+    )
+    record_security_audit_log(
+        db_path,
+        event_type="DEV_RUN_SHADOW_BATCH",
+        user_id=auth.user_id if auth else "ADMINISTRATOR",
+        role=auth.role if auth else "ADMINISTRATOR",
+        endpoint="/api/v1/dev-sandbox/run-shadow-batch",
+        status_code=200,
+        detail=f"status={res['status']}, processed={res['processed_records']}, duration={res['duration_seconds']}s",
+    )
+    return res
 
 
 @router.post("/api/v1/dev-sandbox/simulate-drift")

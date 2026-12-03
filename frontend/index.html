@@ -508,6 +508,7 @@
           </div>
           <div class="btn-row">
             <button id="btn-s4-test-plpt56" type="button" class="btn-secondary dev-only-btn">[DEV] 2.1 Chạy pytest test_plpt56_shadow_and_fallback</button>
+            <button id="btn-s4-run-shadow-batch" type="button" class="btn-primary dev-only-btn">[DEV] 2.2 Chạy Shadow Batch (ghi shadow_score_logs &amp; đo duration_seconds)</button>
             <button id="btn-s4-shadow-summary" type="button" class="btn-primary">2.2a Xem Shadow Summary (GET /api/v1/shadow/summary)</button>
             <button id="btn-s4-shadow-fb-drift" type="button" class="btn-danger">2.2b Giả lập Fallback do Drift (POST /api/v1/shadow/fallback)</button>
             <button id="btn-s4-shadow-fb-ctrl" type="button" class="btn-secondary">2.2c Giả lập Fallback do Lỗi kiểm soát (control_health_ok=false)</button>
@@ -516,7 +517,7 @@
           <details class="pipe-details">
             <summary id="s4-batch-summary">Xem bảng batch_run_logs (tối đa 10 bản ghi mới nhất)</summary>
             <table>
-              <thead><tr><th>id</th><th>run_type</th><th>scoring_mode</th><th>status</th><th>rows_processed</th><th>started_at</th></tr></thead>
+              <thead><tr><th>id</th><th>batch_type</th><th>status</th><th>processed_records</th><th>duration_seconds (s)</th><th>sla_met (&le;900s)</th><th>model_version</th><th>started_at</th></tr></thead>
               <tbody id="s4-batch-body"></tbody>
             </table>
           </details>

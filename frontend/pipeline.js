@@ -342,3 +342,4 @@ function initPipelineConsoleEvents() {
 }
 
 initPipelineConsoleEvents();
+

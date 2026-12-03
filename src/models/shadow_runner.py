@@ -259,3 +259,4 @@ def run_shadow_batch_with_audit(
         "error_detail": err_detail,
         "scores_persisted": status == "SUCCESS" and total_records > 0,
     }
+

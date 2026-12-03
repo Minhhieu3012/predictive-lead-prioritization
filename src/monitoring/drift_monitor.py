@@ -293,3 +293,4 @@ def persist_daily_drift_snapshot(db_path: str, snapshot: dict[str, Any]) -> int:
                 )
             conn.commit()
             return row_id
+

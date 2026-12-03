@@ -195,3 +195,4 @@ def test_sprint3_browser_console_end_to_end_and_security_guards(tmp_path: Path, 
         ).status_code
         == 403
     )
+

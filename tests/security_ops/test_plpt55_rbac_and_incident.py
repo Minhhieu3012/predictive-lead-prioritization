@@ -272,3 +272,4 @@ def test_sprint4_po_v1_aliases_legal_readiness_and_drift_deferred(tmp_path: Path
     # 4) Alias /api/v1/auth/logout hoạt động và thu hồi phiên
     assert client.post("/api/v1/auth/logout", headers=hdr).status_code == 200
     assert client.get("/api/v1/admin/security-readiness", headers=hdr).status_code == 401
+

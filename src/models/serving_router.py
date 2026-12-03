@@ -197,3 +197,4 @@ def route_queue_scoring(
         "items": ranked,
     }
 
+

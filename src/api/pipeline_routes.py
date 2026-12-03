@@ -720,3 +720,4 @@ def dev_run_sprint2_check(
         "passed": overall_passed,
         "output": "\n".join(outputs).strip(),
     }
+

@@ -787,3 +787,4 @@ function initSprint4ConsoleEvents() {
 }
 
 initSprint4ConsoleEvents();
+

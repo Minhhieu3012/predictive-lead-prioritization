@@ -68,3 +68,4 @@ Trước khi mở sử dụng có giám sát cho **20 người dùng định dan
 | **Sales Owner / Supervisor Lead (SongNhat)** | `[Họ tên / Chức danh]` | `[ ] Đủ điều kiện vận hành pilot` | `[DD/MM/YYYY]` | |
 | **Delivery Lead / Trainer (Team triển khai)** | `[Họ tên / Chức danh]` | `[ ] Đã hoàn tất hướng dẫn 5 vai trò` | `[DD/MM/YYYY]` | |
 | **Product Owner (SongNhat)** | `[Họ tên / Chức danh]` | `[ ] Chấp thuận mở cổng đào tạo G2` | `[DD/MM/YYYY]` | |
+

@@ -5,3 +5,4 @@ Lưu trữ các bằng chứng bất biến (JSON/báo cáo đóng băng) phục
 - Bằng chứng kiểm thử RBAC 5 vai trò, giới hạn 5 phiên đồng thời (`PLPT-55`) và khóa sự cố 4 giờ (`SEC 08`).
 - Bằng chứng hoàn tất đào tạo người dùng và phê duyệt tách biệt quyền hiển thị hàng đợi cho nhân viên.
 
+

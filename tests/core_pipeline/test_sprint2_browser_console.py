@@ -97,3 +97,4 @@ def test_sprint2_browser_console_end_to_end_and_security_guards(tmp_path: Path, 
     assert client.post("/api/v1/dev-sandbox/simulate-stale", headers=admin_hdr, json={}).status_code == 403
     assert client.post("/api/v1/dev-sandbox/restore-fresh", headers=admin_hdr).status_code == 403
     assert client.post("/api/v1/dev-sandbox/run-sprint2-check", headers=admin_hdr, json={"suite_id": "plpt14_sync"}).status_code == 403
+

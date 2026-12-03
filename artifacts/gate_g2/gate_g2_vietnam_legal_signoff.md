@@ -56,3 +56,4 @@
 | **Chủ sở hữu Pháp lý & Bảo mật (SongNhat)** | `[Họ tên / Chức danh]` | `[ ] Đồng ý  [ ] Yêu cầu bổ sung` | `[DD/MM/YYYY]` | |
 | **Product Owner / Accountable Owner (SongNhat)** | `[Họ tên / Chức danh]` | `[ ] Đồng ý  [ ] Yêu cầu bổ sung` | `[DD/MM/YYYY]` | |
 | **Delivery Lead / Administrator (Team triển khai)** | `[Họ tên / Chức danh]` | `[ ] Xác nhận đủ điều kiện kỹ thuật` | `[DD/MM/YYYY]` | |
+

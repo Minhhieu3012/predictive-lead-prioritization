@@ -29,3 +29,4 @@
   4. **Cảnh báo quá hạn (2 ngày làm việc):** Bất kỳ hồ sơ hợp lệ nào quá **2 ngày làm việc** kể từ `t0_time` chưa được xem xét sẽ tự động gắn cờ quá hạn báo lên cấp Quản lý (Supervisor) — tuyệt đối không tự động xóa hay ẩn hồ sơ.
 
 
+

@@ -1,14 +1,15 @@
-"""PLPT-24 / PLPT-25 / PLPT-59 / SEC-01: 5-Role RBAC Policy Matrix & FastAPI Guards."""
+"""PLPT-24 / PLPT-25 / PLPT-59 / PLPT-88 / SEC-01: 5-Role RBAC Policy Matrix & FastAPI Guards."""
 
 import os
 from typing import Iterable
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
 from src.security.auth import (
     DEFAULT_SESSION_STORE,
     VALID_ROLES,
     AuthContext,
+    record_security_audit_log,
     resolve_auth_context,
 )
 
@@ -40,6 +41,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "model:approve",
         "model:fallback",
         "monitoring:read",
+        "audit:export",
     },
     "ADMINISTRATOR": {
         "queue:read",
@@ -52,6 +54,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "ops:restore",
         "ops:exit_export",
         "rbac:manage",
+        "audit:export",
     },
 }
 
@@ -81,6 +84,7 @@ def require_roles(
     allowed_set = {r.upper() for r in allowed_roles}
 
     def _dependency(
+        request: Request,
         x_user_role: str | None = Header(default=None, alias="X-User-Role"),
         x_user_id: str | None = Header(default=None, alias="X-User-Id"),
         x_session_expired: str | None = Header(default=None, alias="X-Session-Expired"),
@@ -93,16 +97,41 @@ def require_roles(
 
         from src.services.queue_service import get_db_path
 
-        ctx = resolve_auth_context(
-            x_user_role=x_user_role,
-            x_user_id=x_user_id,
-            x_session_expired=x_session_expired,
-            authorization=authorization,
-            require_auth=True,
-            session_store=session_store,
-            db_path=get_db_path(),
-        )
+        db_path = get_db_path()
+        endpoint = str(request.url.path) if request is not None else None
+        try:
+            ctx = resolve_auth_context(
+                x_user_role=x_user_role,
+                x_user_id=x_user_id,
+                x_session_expired=x_session_expired,
+                authorization=authorization,
+                require_auth=True,
+                session_store=session_store,
+                db_path=db_path,
+            )
+        except HTTPException as exc:
+            if exc.status_code in {401, 403}:
+                record_security_audit_log(
+                    db_path,
+                    event_type=f"AUTH_{exc.status_code}",
+                    user_id=x_user_id,
+                    role=x_user_role,
+                    endpoint=endpoint,
+                    status_code=exc.status_code,
+                    detail=str(exc.detail),
+                )
+            raise
+
         if ctx is not None and ctx.role not in allowed_set:
+            record_security_audit_log(
+                db_path,
+                event_type="RBAC_FORBIDDEN_403",
+                user_id=ctx.user_id,
+                role=ctx.role,
+                endpoint=endpoint,
+                status_code=403,
+                detail=f"Role {ctx.role} not in {sorted(allowed_set)}",
+            )
             raise HTTPException(
                 status_code=403,
                 detail=f"Vai trò {ctx.role} không có quyền thực hiện thao tác này.",

@@ -236,3 +236,4 @@ def test_plpt66_http_shadow_summary_fallback_and_failed_partial_guard(tmp_path: 
     assert r_sum.status_code == 200 and r_sum.json()["shadow_score_logs_count"] == 1
     r_fb = client.post("/shadow/fallback", json={"drift_fallback_triggered": True}, headers={"Authorization": f"Bearer {rev_tok}"})
     assert r_fb.status_code == 200 and r_fb.json()["active_mode"] == FALLBACK_SERVING_MODE
+

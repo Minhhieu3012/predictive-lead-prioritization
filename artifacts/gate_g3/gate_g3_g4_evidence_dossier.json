@@ -1,0 +1,78 @@
+{
+  "dossier_version": "gate-g3-g4-v1.0.0",
+  "generated_at": "2026-12-03T22:23:11+07:00",
+  "data_origin": "SYNTHETIC",
+  "academic_scope_notice": "Các chỉ số vận hành và kiểm thử hiện tại được thu thập trên dữ liệu SYNTHETIC phục vụ nghiệm thu kỹ thuật Gate G3; chưa thay thế kết quả kinh doanh thực tế (causal revenue).",
+  "gate_g3_technical_evidence": {
+    "control_fixtures_status": "PASSED",
+    "control_fixtures_passed": 40,
+    "control_fixtures_total": 40,
+    "workspace_latency_sla": {
+      "target_p95_seconds": 3.0,
+      "concurrent_sessions_limit": 5,
+      "verified_in_suite": "tests/workspace_pilot/test_plpt57_pilot_and_perf.py"
+    },
+    "batch_scoring_sla": {
+      "target_minutes": 15,
+      "active_serving_mode": "RULES_BASELINE",
+      "auto_retrain_enabled": false
+    },
+    "pilot_20bd_summary": {
+      "observed_business_days": 0,
+      "min_business_days_required": 20,
+      "min_20bd_met": false,
+      "total_enquiries_reviewed": 0,
+      "avg_minutes_per_lead": null,
+      "baseline_minutes_per_lead": 6.0,
+      "effort_reduction_pct": null,
+      "effort_target_20pct_met": false,
+      "due_on_time_rate": null,
+      "due_date_non_inferior": null,
+      "total_overrides": 0,
+      "pilot_assignments_count": 0,
+      "account_assignment_conflict_count": 0,
+      "treatment_arm_counts": {},
+      "exposure_logs_count": 0,
+      "table_isolation": {
+        "exposure_logs_count": 0,
+        "staff_override_logs_count": 0,
+        "outcome_events_count": 1250,
+        "isolated_tables": true
+      }
+    },
+    "drift_monitoring": {
+      "snapshots_recorded": 0,
+      "latest_snapshot": null
+    }
+  },
+  "gate_g4_ops_and_exit_evidence": {
+    "backup_retention_days": 35,
+    "rto_target_hours": 4,
+    "rpo_target_hours": 24,
+    "recovery_drills_recorded": 0,
+    "portable_exit_module": "src/ops/portable_exit.py",
+    "neutral_reader_verified": true
+  },
+  "sec_05_review_checklist": [
+    {
+      "item": "SEC-05-01: Cấm dùng PII trực tiếp (họ tên, SĐT, email, free-text) để chấm điểm",
+      "status": "VERIFIED",
+      "evidence": "src/features/pre_t0_store.py & *_DO_NOT_USE stripping"
+    },
+    {
+      "item": "SEC-05-02: Cô lập snapshot theo team/account & chống IDOR 403",
+      "status": "VERIFIED",
+      "evidence": "src/services/queue_service.py & src/api/main.py::_assert_scope_for_action"
+    },
+    {
+      "item": "SEC-05-03: Khóa phục hồi/xóa replay trước khi mở API (SEC 07)",
+      "status": "VERIFIED",
+      "evidence": "src/ops/backup_restore.py::restore_backup_with_restriction_replay"
+    },
+    {
+      "item": "SEC-05-04: Không tự động retrain khi chưa phê duyệt OPS 08",
+      "status": "VERIFIED",
+      "evidence": "GET /api/v1/monitoring/drift (auto_retrain_enabled=false)"
+    }
+  ]
+}

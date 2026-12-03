@@ -637,3 +637,4 @@ def filter_records_by_auth_scope(
                 continue
         filtered.append(row)
     return filtered
+

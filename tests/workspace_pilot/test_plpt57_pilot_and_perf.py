@@ -172,3 +172,4 @@ def test_plpt70_http_pilot_effort_and_telemetry_endpoints(tmp_path: Path, monkey
     assert tel["account_assignment_conflict_count"] == 0
     assert tel["exposure_logs_count"] == 1
     assert tel["table_isolation"]["isolated_tables"] is True
+

@@ -43,11 +43,21 @@ from src.security.auth import (
     record_security_audit_log,
     upsert_internal_account,
 )
+import csv
+import hashlib
+import io
+import re
+
+from src.ops.backup_restore import (
+    is_restore_in_progress,
+    run_recovery_drill,
+)
 from src.security.incident_hold import (
     activate_emergency_hold,
     get_active_incident_hold,
     record_purchaser_notification,
     release_emergency_hold,
+    run_4h_incident_drill,
 )
 from src.security.rbac import (
     VALID_ROLES,
@@ -317,6 +327,15 @@ def block_lead_or_account(
                     reason = existing[2] or reason
                     blocked_at = existing[3] or now_iso
 
+        record_security_audit_log(
+            db_path,
+            event_type="WORKSPACE_BLOCK",
+            user_id=_auth.user_id if _auth else created_by,
+            role=_auth.role if _auth else None,
+            endpoint="/api/block",
+            status_code=200,
+            detail=f"enquiry_id={enquiry_id or '-'} account_key={account_key or '-'} reason={reason}",
+        )
         return {
             "blocked": True,
             "status": "blocked",
@@ -341,6 +360,11 @@ def get_queue(
     đồng thời dùng chung tầng service đọc DB, check HOLD_STALE_DATA (>24h) và lọc blocked_accounts.
     """
     try:
+        if is_restore_in_progress(get_db_path()):
+            raise HTTPException(
+                status_code=503,
+                detail="HOLD_RESTORE_IN_PROGRESS: Hệ thống đang khóa API để khôi phục sao lưu và tái áp dụng lệnh chặn (OPS 07).",
+            )
         (
             enquiries,
             blocked_enquiries,
@@ -434,6 +458,11 @@ def get_workspace_queue(
 ) -> dict[str, Any]:
     """PLPT-24: Endpoint Workspace mới hỗ trợ phân bổ K slot, overflow ngoài Top-K, 10% exploration, overdue 2BD & tìm kiếm tiếng Việt."""
     try:
+        if is_restore_in_progress(get_db_path()):
+            raise HTTPException(
+                status_code=503,
+                detail="HOLD_RESTORE_IN_PROGRESS: Hệ thống đang khóa API để khôi phục sao lưu và tái áp dụng lệnh chặn (OPS 07).",
+            )
         return build_workspace_queue_payload(
             view=view,
             page=page,
@@ -624,6 +653,8 @@ def post_admin_incident_hold(
                 triggered_by=actor,
                 severity=str(payload.get("severity") or "CRITICAL"),
                 affected_scope=str(payload.get("affected_scope") or "ALL_QUEUES"),
+                is_drill=bool(payload.get("is_drill", False)),
+                drill_id=payload.get("drill_id"),
             )
         elif action == "notify":
             res = record_purchaser_notification(
@@ -1011,3 +1042,266 @@ def get_monitoring_drift(
         "auto_retrain_enabled": False,
         "auto_retrain_allowed": False,
     }
+
+
+# ============================================================================
+# SPRINT 5: PLPT-85 (Recovery Drill), PLPT-87 (4h Incident Drill), PLPT-88 (Audit Log Export)
+# ============================================================================
+
+_PII_REDACT_PATTERNS = (
+    (re.compile(r"Bearer\s+[A-Za-z0-9._-]+", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"sn1\.[A-Za-z0-9_-]+\.[0-9a-fA-F]+"), "[REDACTED_SESSION_TOKEN]"),
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[REDACTED_EMAIL]"),
+    (re.compile(r"(?:\+?84|0)[0-9\s.-]{8,13}"), "[REDACTED_PHONE]"),
+)
+_SENSITIVE_KEY_TOKENS = ("secret", "password", "token", "phone", "email", "_do_not_use")
+
+
+def _sanitize_audit_text(value: Any) -> str:
+    text = str(value or "")
+    for pat, repl in _PII_REDACT_PATTERNS:
+        text = pat.sub(repl, text)
+    secret_val = get_session_secret_key()
+    if secret_val and secret_val in text:
+        text = text.replace(secret_val, "[REDACTED_SECRET]")
+    return text
+
+
+def _sanitize_audit_event(evt: dict[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for k, v in evt.items():
+        kl = str(k).lower()
+        if any(tok in kl for tok in _SENSITIVE_KEY_TOKENS):
+            cleaned[k] = "[REDACTED]"
+        else:
+            cleaned[k] = _sanitize_audit_text(v) if isinstance(v, str) else v
+    return cleaned
+
+
+@app.post("/api/v1/ops/recovery-drill")
+def post_ops_recovery_drill(
+    payload: dict[str, Any] = Body(default={}),
+    auth: AuthContext | None = Depends(
+        require_roles({"ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """PLPT-85 (OPS-07 / SEC-07): Diễn tập khôi phục sao lưu, replay chặn/xóa và ghi recovery_audit_logs."""
+    db_path = get_db_path()
+    if not db_path.exists():
+        raise HTTPException(status_code=503, detail=f"Database not found: {db_path}")
+
+    project_root = Path(__file__).resolve().parents[2]
+    backup_dir = Path(str(payload.get("backup_dir") or (project_root / "data" / "backups")))
+    restriction_events = payload.get("restriction_events") or []
+    actor = auth.user_id if auth else "ADMINISTRATOR"
+
+    res = run_recovery_drill(
+        db_path,
+        backup_dir,
+        triggered_by=actor,
+        restriction_events=restriction_events,
+    )
+    record_security_audit_log(
+        db_path,
+        event_type="OPS_RECOVERY_DRILL",
+        user_id=actor,
+        role=auth.role if auth else None,
+        endpoint="/api/v1/ops/recovery-drill",
+        status_code=200,
+        detail=f"drill_id={res['drill_id']} status={res['status']} rto_s={res['rto_elapsed_seconds']}",
+    )
+    return res
+
+
+@app.post("/api/v1/admin/incident-drill")
+def post_admin_incident_drill(
+    payload: dict[str, Any] = Body(default={}),
+    auth: AuthContext | None = Depends(
+        require_roles({"ADMINISTRATOR", "SUPERVISOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """PLPT-87 (SEC-08): Chạy diễn tập sự cố 4 giờ (is_drill=True) và xuất incident_drill_report.json/.md."""
+    db_path = get_db_path()
+    project_root = Path(__file__).resolve().parents[2]
+    out_dir = Path(str(payload.get("output_dir") or (project_root / "artifacts" / "gate_g3")))
+    actor = auth.user_id if auth else "ADMINISTRATOR"
+    res = run_4h_incident_drill(
+        db_path,
+        out_dir,
+        triggered_by=actor,
+        scenario=str(payload.get("scenario") or "Diễn tập sự cố 4h theo SEC 08"),
+        account_key=str(payload.get("account_key") or "ACCT-DRILL-SEC08"),
+        severity=str(payload.get("severity") or "HIGH"),
+        auto_release=bool(payload.get("auto_release", True)),
+    )
+    record_security_audit_log(
+        db_path,
+        event_type="INCIDENT_DRILL_4H",
+        user_id=actor,
+        role=auth.role if auth else None,
+        endpoint="/api/v1/admin/incident-drill",
+        status_code=200,
+        detail=f"drill_id={res['drill_id']} within_4h_sla={res['within_4h_sla']}",
+    )
+    return res
+
+
+@app.get("/api/v1/admin/audit-logs/export")
+def export_admin_audit_logs(
+    format: str = Query(default="json", pattern="^(json|csv)$"),
+    auth: AuthContext | None = Depends(
+        require_roles({"ADMINISTRATOR", "MODEL_REVIEWER"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+):
+    """
+    PLPT-88 (SEC-01 / SEC-08): Xuất UTF-8 CSV/JSON nhật ký kiểm toán bảo mật kèm SHA-256 digest
+    (đầy đủ sự kiện 401/403, block, override, fallback, batch failure; lọc sạch PII cấm & secret).
+    """
+    db_path = get_db_path()
+    actor = auth.user_id if auth else "ADMINISTRATOR"
+    events: list[dict[str, Any]] = []
+
+    if db_path.exists():
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+            conn.row_factory = sqlite3.Row
+            with conn:
+                ensure_auth_tables(conn)
+                ensure_operational_tables(conn)
+                ensure_batch_run_table(conn)
+
+            # 1. security_audit_logs (401/403, login/logout, incident hold, fallback, recovery drill...)
+            for r in conn.execute(
+                "SELECT id, event_type, user_id, role, endpoint, status_code, detail, created_at FROM security_audit_logs ORDER BY id ASC"
+            ).fetchall():
+                events.append(
+                    _sanitize_audit_event(
+                        {
+                            "source_table": "security_audit_logs",
+                            "source_id": r["id"],
+                            "event_type": r["event_type"],
+                            "user_id": r["user_id"] or "",
+                            "role": r["role"] or "",
+                            "endpoint": r["endpoint"] or "",
+                            "status_code": r["status_code"] or "",
+                            "detail": r["detail"] or "",
+                            "created_at": r["created_at"],
+                        }
+                    )
+                )
+
+            # 2. blocked_accounts
+            for r in conn.execute(
+                "SELECT id, enquiry_id, account_key, reason, blocked_at, created_by FROM blocked_accounts ORDER BY id ASC"
+            ).fetchall():
+                events.append(
+                    _sanitize_audit_event(
+                        {
+                            "source_table": "blocked_accounts",
+                            "source_id": r["id"],
+                            "event_type": "EMERGENCY_BLOCK",
+                            "user_id": r["created_by"] or "",
+                            "role": "",
+                            "endpoint": "/api/block",
+                            "status_code": 200,
+                            "detail": f"enquiry_id={r['enquiry_id'] or '-'} account_key={r['account_key'] or '-'} reason={r['reason'] or ''}",
+                            "created_at": r["blocked_at"],
+                        }
+                    )
+                )
+
+            # 3. staff_override_logs
+            for r in conn.execute(
+                "SELECT id, enquiry_id, override_reason_code, justification, overridden_by, overridden_at FROM staff_override_logs ORDER BY id ASC"
+            ).fetchall():
+                events.append(
+                    _sanitize_audit_event(
+                        {
+                            "source_table": "staff_override_logs",
+                            "source_id": r["id"],
+                            "event_type": "WORKSPACE_OVERRIDE",
+                            "user_id": r["overridden_by"] or "",
+                            "role": "",
+                            "endpoint": "/api/v1/workspace/override",
+                            "status_code": 200,
+                            "detail": f"enquiry_id={r['enquiry_id']} code={r['override_reason_code']} justification={r['justification']}",
+                            "created_at": r["overridden_at"],
+                        }
+                    )
+                )
+
+            # 4. batch_run_logs (batch failures)
+            for r in conn.execute(
+                "SELECT id, batch_type, status, failed_records, error_detail, started_at FROM batch_run_logs WHERE UPPER(COALESCE(status, '')) != 'SUCCESS' OR COALESCE(failed_records, 0) > 0 OR COALESCE(error_detail, '') != '' ORDER BY id ASC"
+            ).fetchall():
+                events.append(
+                    _sanitize_audit_event(
+                        {
+                            "source_table": "batch_run_logs",
+                            "source_id": r["id"],
+                            "event_type": "BATCH_FAILURE",
+                            "user_id": "SYSTEM",
+                            "role": "",
+                            "endpoint": "/api/v1/dev-sandbox/run-shadow-batch",
+                            "status_code": 500,
+                            "detail": f"batch_type={r['batch_type']} status={r['status']} failed={r['failed_records']} error={r['error_detail'] or ''}",
+                            "created_at": r["started_at"] or "",
+                        }
+                    )
+                )
+
+    record_security_audit_log(
+        db_path,
+        event_type="AUDIT_LOG_EXPORT",
+        user_id=actor,
+        role=auth.role if auth else None,
+        endpoint="/api/v1/admin/audit-logs/export",
+        status_code=200,
+        detail=f"format={format} count={len(events)}",
+    )
+
+    exported_at = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    if format == "csv":
+        fieldnames = [
+            "source_table",
+            "source_id",
+            "event_type",
+            "user_id",
+            "role",
+            "endpoint",
+            "status_code",
+            "detail",
+            "created_at",
+        ]
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in events:
+            writer.writerow({k: row.get(k, "") for k in fieldnames})
+        csv_text = buf.getvalue()
+        digest = hashlib.sha256(csv_text.encode("utf-8")).hexdigest()
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "X-Content-SHA256": digest,
+                "Content-Disposition": 'attachment; filename="security_audit_logs.csv"',
+            },
+        )
+
+    canonical_bytes = json.dumps(events, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    digest = hashlib.sha256(canonical_bytes).hexdigest()
+    return Response(
+        content=json.dumps(
+            {
+                "exported_at": exported_at,
+                "format": "json",
+                "total_events": len(events),
+                "sha256_digest": digest,
+                "events": events,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        media_type="application/json; charset=utf-8",
+        headers={"X-Content-SHA256": digest},
+    )

@@ -79,3 +79,4 @@ Tài liệu này tổng hợp toàn bộ kết quả giai đoạn Discovery (Spr
 | **Model Reviewer (độc lập)**        | Chuyên gia Thẩm định Độc lập                                                                                             | Phê duyệt từ điển biến, kiểm định rò rỉ dữ liệu, đánh giá theo thời gian & quyết định phát hành/fallback | Phương án (a) | Trình duyệt Gate G0                     |
 | **Privacy & Security Owners**       | Phụ trách Pháp lý & An ninh thông tin SongNhat                                                                           | Phê duyệt mục đích xử lý dữ liệu cá nhân, phân loại AI, nhà cung cấp & lưu giữ trước dữ liệu thật        | Phương án (a) | Trình duyệt Gate G0                     |
 
+

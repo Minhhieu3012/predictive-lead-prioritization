@@ -376,3 +376,4 @@ def record_exposure_log(
             row_id = int(cur.lastrowid)
             conn.commit()
     return {"id": row_id, "enquiry_id": enquiry_id, "exposed_at": exposed_at}
+

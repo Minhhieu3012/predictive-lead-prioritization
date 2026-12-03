@@ -494,3 +494,4 @@ def split_training_and_sealed_cohort(
     later = merged[t0_series > cutoff_utc].sort_values("t0_time").head(sealed_test_count).copy()
     later["cohort_split"] = "SEALED_LATER_TEST"
     return train_mature, later
+

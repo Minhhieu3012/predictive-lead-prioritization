@@ -616,3 +616,4 @@ async function loadMonitoringDrift() {
     tbody.appendChild(tr);
   });
 }
+

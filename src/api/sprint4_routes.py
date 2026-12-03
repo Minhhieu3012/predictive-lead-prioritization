@@ -69,6 +69,17 @@ ALLOWED_SPRINT4_CHECKS: dict[str, dict[str, Any]] = {
         "kind": "pytest",
         "args": ["tests/security_ops/test_plpt58_drift_and_ops.py", "-k", "drift", "-v", "--tb=short"],
     },
+    "plpt58_drift_and_cf40": {
+        "label": "PLPT-58 + Control Fixtures: pytest test_plpt58_drift_and_ops.py + tests/control_fixtures/ (40/40)",
+        "kind": "plpt58_and_cf40",
+        "args": [
+            "tests/security_ops/test_plpt58_drift_and_ops.py",
+            "tests/control_fixtures/",
+            "-v",
+            "--tb=short",
+        ],
+        "script": "scripts/audit/run_control_fixtures.py",
+    },
     "sprint4_four_suites": {
         "label": "DoD Sprint 4 (5.1): Chạy 4 bộ test Sprint 4 (PLPT-55..PLPT-58)",
         "kind": "pytest",
@@ -632,6 +643,35 @@ def dev_run_sprint4_check(
             except FileNotFoundError:
                 overall_passed = False
                 outputs.append(f"Không tìm thấy lệnh pre-commit cho hook {hook_id}.")
+
+    elif kind == "plpt58_and_cf40":
+        p1 = subprocess.run(
+            [sys.executable, "-m", "pytest", *spec["args"]],
+            cwd=str(PROJECT_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=150,
+            shell=False,
+        )
+        p2 = subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / spec["script"])],
+            cwd=str(PROJECT_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            shell=False,
+        )
+        overall_passed = (p1.returncode == 0) and (p2.returncode == 0)
+        outputs.append(
+            f"=== [1/2] run_control_fixtures.py (exit={p2.returncode}) ===\n{p2.stdout}{p2.stderr}\n"
+            f"=== [2/2] pytest test_plpt58_drift_and_ops.py + tests/control_fixtures/ -v (exit={p1.returncode}) ===\n{p1.stdout}{p1.stderr}"
+        )
 
     elif kind == "full_regression":
         p1 = subprocess.run(

@@ -770,6 +770,7 @@ function initSprint4ConsoleEvents() {
 
   // Bước 4: PLPT-58
   bind("btn-s4-test-plpt58", () => handleRunSprint4Check("btn-s4-test-plpt58", "plpt58_drift_only", "s4-step4-msg"));
+  bind("btn-s4-test-plpt58-cf40", () => handleRunSprint4Check("btn-s4-test-plpt58-cf40", "plpt58_drift_and_cf40", "s4-step4-msg"));
   bind("btn-s4-check-drift", () => handleS4CheckDrift("Bước 4.2a Kiểm tra GET /api/v1/monitoring/drift"));
   bind("btn-s4-jump-monitoring", () => {
     currentView = "monitoring";

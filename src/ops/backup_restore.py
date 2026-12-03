@@ -90,7 +90,7 @@ def ensure_ops_recovery_tables(conn: sqlite3.Connection) -> None:
 
 def _restore_lock_file(target_db_path: str | Path) -> Path:
     p = Path(target_db_path)
-    return p.parent / f".{p.name}.restore_lock"
+    return Path(f"{p}.restore.lock")
 
 
 def is_restore_in_progress(db_path: str | Path) -> bool:

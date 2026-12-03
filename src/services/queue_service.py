@@ -75,7 +75,23 @@ def strip_vietnamese_diacritics(text: str) -> str:
 
 
 
-_SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, str, int], list[dict[str, Any]]] = {}
+_SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, int, str, int, str, int], list[dict[str, Any]]] = {}
+
+
+def _get_wal_mtime_ns(db_file: Path) -> int:
+    wal_file = Path(f"{db_file}-wal")
+    return int(wal_file.stat().st_mtime_ns) if wal_file.exists() else 0
+
+
+def _get_db_data_version(db_file: Path) -> int:
+    if not db_file.exists():
+        return 0
+    try:
+        with contextlib.closing(_connect_sqlite(db_file)) as conn:
+            row = conn.execute("PRAGMA data_version").fetchone()
+            return int(row[0]) if row else 0
+    except sqlite3.Error:
+        return 0
 
 
 def _connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
@@ -800,6 +816,9 @@ def build_workspace_queue_payload(
     cache_key = (
         str(db_file),
         int(db_stat.st_mtime_ns) if db_stat else 0,
+        _get_wal_mtime_ns(db_file),
+        _get_db_data_version(db_file),
+        now_vn.date().isoformat(),
         len(unblocked_enquiries),
         cohort_id,
         k,

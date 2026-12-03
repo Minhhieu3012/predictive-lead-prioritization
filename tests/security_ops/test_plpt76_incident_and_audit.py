@@ -59,8 +59,16 @@ def test_plpt76_audit_log_export_rbac_sha256_and_pii_redaction(tmp_path: Path, m
     )
 
     client = TestClient(app)
-    # 401 unauthenticated
+    # 401 unauthenticated & bypass checks (?role= và X-User-Role thô)
     assert client.get("/api/v1/admin/audit-logs/export").status_code == 401
+    assert client.get("/api/v1/admin/audit-logs/export?role=ADMINISTRATOR").status_code == 401
+    assert (
+        client.get(
+            "/api/v1/admin/audit-logs/export",
+            headers={"X-User-Role": "ADMINISTRATOR"},
+        ).status_code
+        == 401
+    )
 
     sales_tok = client.post("/auth/login", json={"user_id": "sales_76", "role": "SALES_READER"}).json()["token"]
     rev_tok = client.post("/auth/login", json={"user_id": "rev_76", "role": "MODEL_REVIEWER"}).json()["token"]

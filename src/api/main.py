@@ -72,9 +72,20 @@ app = FastAPI(
     version="1.2.0",
 )
 
+def get_cors_allowed_origins() -> list[str]:
+    """Siết CORS theo môi trường: production chỉ dùng ALLOWED_ORIGINS tường minh (không dùng '*')."""
+    import os as _os
+
+    raw = _os.getenv("ALLOWED_ORIGINS", "")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    if get_env_mode() == "production":
+        return [o for o in origins if o != "*"]
+    return origins if origins else ["*"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_cors_allowed_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -564,6 +575,7 @@ def auth_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         ttl_minutes=ttl_minutes,
         team_id=team_id,
         assigned_accounts=assigned_accounts,
+        db_path=db_path,
     )
     record_security_audit_log(
         get_db_path(),
@@ -728,7 +740,7 @@ def get_admin_security_readiness(
         "allow_legacy_role_header": is_legacy_role_header_allowed(),
         "session_ttl_minutes": get_session_ttl_minutes(),
         "secret_configured": secret_ok and not secret_is_placeholder,
-        "active_sessions": DEFAULT_SESSION_STORE.active_session_count(),
+        "active_sessions": DEFAULT_SESSION_STORE.active_session_count(db_path=db_path),
         "revoked_sessions_count": revoked_count,
         "security_audit_logs_count": audit_count,
         "active_incident_hold": get_active_incident_hold(db_path),

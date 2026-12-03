@@ -97,6 +97,17 @@ def ensure_auth_tables(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         """
+        CREATE TABLE IF NOT EXISTS active_sessions (
+            session_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            issued_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS security_audit_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_type TEXT NOT NULL,
@@ -285,15 +296,67 @@ class SessionStore:
     """
     Quản lý phiên đăng nhập nội bộ theo ranh giới thí điểm RFP (Part 2):
     - Hỗ trợ 5 vai trò RBAC (`VALID_ROLES`).
+    - Đồng bộ qua bảng SQLite `active_sessions` (WAL mode) khi có `db_path` để hỗ trợ multi-worker / restart.
     - Giới hạn tối đa `max_concurrent_sessions` phiên hoạt động đồng thời (mặc định 5).
     - Từ chối phiên hết hạn (stale session) hoặc phiên đã thu hồi với HTTP 401.
     """
 
-    def __init__(self, max_concurrent_sessions: int = MAX_CONCURRENT_SESSIONS) -> None:
+    def __init__(
+        self,
+        max_concurrent_sessions: int = MAX_CONCURRENT_SESSIONS,
+        db_path: str | Path | None = None,
+    ) -> None:
         self.max_concurrent_sessions = max_concurrent_sessions
-        self._sessions: dict[str, SessionRecord] = {}
+        self.db_path = db_path
+        store_ref = self
 
-    def _prune_expired(self, now: datetime) -> None:
+        class _SyncSessionDict(dict):
+            def clear(self) -> None:
+                super().clear()
+                eff_db = store_ref.db_path
+                if eff_db is None:
+                    try:
+                        from src.services.queue_service import get_db_path
+                        eff_db = get_db_path()
+                    except Exception:
+                        eff_db = None
+                if eff_db is not None and Path(eff_db).exists():
+                    with contextlib.closing(store_ref._connect_db(eff_db)) as conn:
+                        with conn:
+                            conn.execute("DELETE FROM active_sessions")
+                            conn.commit()
+
+        self._sessions: dict[str, SessionRecord] = _SyncSessionDict()
+
+    def _connect_db(self, db_path: str | Path) -> sqlite3.Connection:
+        p = Path(db_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(p), timeout=30.0)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+        except sqlite3.Error:
+            pass
+        ensure_auth_tables(conn)
+        return conn
+
+    def _prune_db_expired(self, conn: sqlite3.Connection, now: datetime) -> None:
+        rows = conn.execute("SELECT session_id, expires_at FROM active_sessions").fetchall()
+        expired_sids: list[str] = []
+        for sid, exp_raw in rows:
+            try:
+                exp_dt = datetime.fromisoformat(str(exp_raw))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=VN_TZ)
+                if exp_dt <= now:
+                    expired_sids.append(str(sid))
+            except Exception:
+                expired_sids.append(str(sid))
+        if expired_sids:
+            conn.executemany("DELETE FROM active_sessions WHERE session_id = ?", [(s,) for s in expired_sids])
+        conn.execute("DELETE FROM active_sessions WHERE session_id IN (SELECT session_id FROM revoked_sessions)")
+
+    def _prune_expired(self, now: datetime, *, db_path: str | Path | None = None) -> None:
         expired_ids = [
             sid
             for sid, rec in self._sessions.items()
@@ -301,6 +364,13 @@ class SessionStore:
         ]
         for sid in expired_ids:
             self._sessions.pop(sid, None)
+
+        eff_db = db_path if db_path is not None else self.db_path
+        if eff_db is not None and Path(eff_db).exists():
+            with contextlib.closing(self._connect_db(eff_db)) as conn:
+                with conn:
+                    self._prune_db_expired(conn, now)
+                    conn.commit()
 
     def create_session(
         self,
@@ -310,6 +380,7 @@ class SessionStore:
         ttl_minutes: int | None = None,
         team_id: str | None = None,
         assigned_accounts: tuple[str, ...] | list[str] = (),
+        db_path: str | Path | None = None,
         now: datetime | None = None,
     ) -> SessionRecord:
         effective_ttl = ttl_minutes if ttl_minutes is not None else get_session_ttl_minutes()
@@ -322,23 +393,47 @@ class SessionStore:
             raise HTTPException(status_code=400, detail="Thiếu mã người dùng (user_id).")
 
         current = now or datetime.now(VN_TZ)
-        self._prune_expired(current)
-
-        if len(self._sessions) >= self.max_concurrent_sessions:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Vượt quá giới hạn {self.max_concurrent_sessions} phiên đăng nhập đồng thời.",
-            )
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=VN_TZ)
+        eff_db = db_path if db_path is not None else self.db_path
 
         sid = f"sn_{secrets.token_urlsafe(16)}"
+        expires_at = current + timedelta(minutes=effective_ttl)
         norm_accts = tuple(str(a).strip() for a in assigned_accounts if str(a).strip())
         norm_team = str(team_id).strip() if team_id else None
+
+        if eff_db is not None:
+            with contextlib.closing(self._connect_db(eff_db)) as conn:
+                with conn:
+                    self._prune_db_expired(conn, current)
+                    db_active = int(conn.execute("SELECT COUNT(*) FROM active_sessions").fetchone()[0])
+                    if db_active >= self.max_concurrent_sessions:
+                        raise HTTPException(
+                            status_code=429,
+                            detail=f"Vượt quá giới hạn {self.max_concurrent_sessions} phiên đăng nhập đồng thời.",
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO active_sessions (session_id, user_id, role, issued_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (sid, norm_user, norm_role, current.isoformat(), expires_at.isoformat()),
+                    )
+                    conn.commit()
+        else:
+            self._prune_expired(current)
+            if len(self._sessions) >= self.max_concurrent_sessions:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Vượt quá giới hạn {self.max_concurrent_sessions} phiên đăng nhập đồng thời.",
+                )
+
         record = SessionRecord(
             session_id=sid,
             user_id=norm_user,
             role=norm_role,
             issued_at=current,
-            expires_at=current + timedelta(minutes=effective_ttl),
+            expires_at=expires_at,
             revoked=False,
             team_id=norm_team,
             assigned_accounts=norm_accts,
@@ -354,6 +449,7 @@ class SessionStore:
         ttl_minutes: int | None = None,
         team_id: str | None = None,
         assigned_accounts: tuple[str, ...] | list[str] = (),
+        db_path: str | Path | None = None,
         now: datetime | None = None,
     ) -> tuple[SessionRecord, str]:
         record = self.create_session(
@@ -362,6 +458,7 @@ class SessionStore:
             ttl_minutes=ttl_minutes,
             team_id=team_id,
             assigned_accounts=assigned_accounts,
+            db_path=db_path,
             now=now,
         )
         token = sign_session_token(
@@ -382,24 +479,51 @@ class SessionStore:
         db_path: str | Path | None = None,
         now: datetime | None = None,
     ) -> AuthContext:
-        if is_session_revoked(db_path, session_id):
+        eff_db = db_path if db_path is not None else self.db_path
+        if is_session_revoked(eff_db, session_id):
             raise HTTPException(
                 status_code=401,
                 detail="Phiên đăng nhập đã bị thu hồi (revoked session).",
             )
         current = now or datetime.now(VN_TZ)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=VN_TZ)
+
         record = self._sessions.get(session_id)
-        if record is None or record.revoked or record.expires_at <= current:
-            raise HTTPException(
-                status_code=401,
-                detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn (stale/expired session).",
+        if record is not None:
+            if record.revoked or record.expires_at <= current:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn (stale/expired session).",
+                )
+            return AuthContext(
+                user_id=record.user_id,
+                role=record.role,
+                session_id=record.session_id,
+                team_id=record.team_id,
+                assigned_accounts=record.assigned_accounts,
             )
-        return AuthContext(
-            user_id=record.user_id,
-            role=record.role,
-            session_id=record.session_id,
-            team_id=record.team_id,
-            assigned_accounts=record.assigned_accounts,
+
+        if eff_db is not None and Path(eff_db).exists():
+            with contextlib.closing(self._connect_db(eff_db)) as conn:
+                row = conn.execute(
+                    "SELECT user_id, role, expires_at FROM active_sessions WHERE session_id = ? LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                if row is not None:
+                    exp_dt = datetime.fromisoformat(str(row[2]))
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=VN_TZ)
+                    if exp_dt > current:
+                        return AuthContext(
+                            user_id=str(row[0]),
+                            role=str(row[1]),
+                            session_id=session_id,
+                        )
+
+        raise HTTPException(
+            status_code=401,
+            detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn (stale/expired session).",
         )
 
     def revoke_session(
@@ -410,22 +534,41 @@ class SessionStore:
         user_id: str | None = None,
         reason: str = "LOGOUT",
     ) -> bool:
+        eff_db = db_path if db_path is not None else self.db_path
         record = self._sessions.get(session_id)
-        if db_path is not None:
+        if eff_db is not None:
             mark_session_revoked(
-                db_path,
+                eff_db,
                 session_id,
                 user_id=user_id or (record.user_id if record else None),
                 reason=reason,
             )
+            with contextlib.closing(self._connect_db(eff_db)) as conn:
+                with conn:
+                    conn.execute("DELETE FROM active_sessions WHERE session_id = ?", (session_id,))
+                    conn.commit()
         if record is None:
-            return db_path is not None
+            return eff_db is not None
         record.revoked = True
         self._sessions.pop(session_id, None)
         return True
 
-    def active_session_count(self, *, now: datetime | None = None) -> int:
+    def active_session_count(
+        self,
+        *,
+        db_path: str | Path | None = None,
+        now: datetime | None = None,
+    ) -> int:
         current = now or datetime.now(VN_TZ)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=VN_TZ)
+        eff_db = db_path if db_path is not None else self.db_path
+        if eff_db is not None and Path(eff_db).exists():
+            with contextlib.closing(self._connect_db(eff_db)) as conn:
+                with conn:
+                    self._prune_db_expired(conn, current)
+                    conn.commit()
+                    return int(conn.execute("SELECT COUNT(*) FROM active_sessions").fetchone()[0])
         self._prune_expired(current)
         return len(self._sessions)
 

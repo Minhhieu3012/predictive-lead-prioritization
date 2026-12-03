@@ -71,7 +71,10 @@ def get_session_secret_key() -> str:
 
 def is_legacy_role_header_allowed() -> bool:
     """PLPT-59: Mặc định chặn header X-User-Role thô để chống giả mạo vai trò qua Direct URL."""
-    return os.getenv("ALLOW_LEGACY_ROLE_HEADER", "false").strip().lower() in {"1", "true", "yes"}
+    val = os.getenv("ALLOW_LEGACY_ROLE_HEADER")
+    if val is not None:
+        return val.strip().lower() in {"1", "true", "yes"}
+    return get_env_mode() != "production"
 
 
 def ensure_auth_tables(conn: sqlite3.Connection) -> None:
@@ -515,6 +518,12 @@ def resolve_auth_context(
         raise HTTPException(status_code=401, detail="Token phiên không hợp lệ hoặc chưa ký HMAC-SHA256.")
 
     role = (x_user_role or "").strip().upper()
+    if is_legacy_role_header_allowed():
+        ROLE_ALIASES = {
+            "STAFF": "SALES_READER",
+            "PO_OPERATOR": "SUPERVISOR",
+        }
+        role = ROLE_ALIASES.get(role, role)
     if role:
         if get_env_mode() == "production":
             raise HTTPException(

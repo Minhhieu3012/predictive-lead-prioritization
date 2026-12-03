@@ -193,6 +193,8 @@ def log_pilot_effort_session(
     b_date = business_date if isinstance(business_date, date) else date.fromisoformat(str(business_date)[:10])
     eff_seconds = float(triage_duration_seconds) if triage_duration_seconds is not None else float((triage_minutes or 0.0) * 60.0)
     eff_triage_min = float(triage_minutes) if triage_minutes is not None else round(eff_seconds / 60.0, 4)
+    eff_steward_min = 0.0
+    eff_recovery_min = 0.0
     if enquiries_reviewed < 0 or queue_prep_minutes < 0 or eff_triage_min < 0 or eff_seconds < 0:
         raise ValueError("Số lượng hồ sơ và thời gian xử lý phải >= 0.")
     if due_on_time > due_total:
@@ -358,6 +360,7 @@ def assign_or_get_pilot_treatment(
     arm = assign_account_treatment(assignment_key, salt=salt, control_ratio=control_ratio)
     assigned_at = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0).isoformat()
 
+    scope = "PROJECT" if proj else "ACCOUNT"
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         with conn:
             ensure_pilot_tables(conn)
@@ -375,10 +378,10 @@ def assign_or_get_pilot_treatment(
                 }
             conn.execute(
                 """
-                INSERT INTO pilot_assignments (assignment_key, account_key, project_ref_code, treatment_arm, assigned_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO pilot_assignments (assignment_scope, assignment_key, account_key, project_ref_code, treatment_arm, assigned_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (assignment_key, acct or None, proj or None, arm, assigned_at),
+                (scope, assignment_key, acct or None, proj or None, arm, assigned_at),
             )
             conn.commit()
     return {

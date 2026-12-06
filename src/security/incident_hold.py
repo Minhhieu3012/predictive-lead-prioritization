@@ -467,7 +467,7 @@ def run_four_hour_incident_drill(
     drill_id = f"INC-DRILL-{started.strftime('%Y%m%dT%H%M%S')}"
     hold = activate_emergency_hold(
         db_path,
-        reason="US-20 four-hour incident response tabletop and technical drill",
+        reason="PLPT-87 four-hour incident response tabletop and technical drill",
         triggered_by=triggered_by,
         severity="CRITICAL",
         affected_scope="SCORING_AND_EXPORTS",
@@ -580,7 +580,7 @@ def run_four_hour_incident_drill(
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     markdown = "\n".join(
         [
-            f"# US-20 Incident Drill Report: {drill_id}",
+            f"# PLPT-87 Incident Drill Report: {drill_id}",
             "",
             f"- **Overall:** {report['overall_status']}",
             f"- **Started:** {report['started_at']}",

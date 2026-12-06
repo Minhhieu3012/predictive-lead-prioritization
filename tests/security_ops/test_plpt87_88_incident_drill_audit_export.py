@@ -14,7 +14,7 @@ from src.models.shadow_runner import log_batch_run
 from tests.security_ops.test_plpt62_security_rbac import _headers, _login, security_client
 
 
-def test_us20_audit_export_is_role_restricted_and_digest_protected(security_client):
+def test_plpt88_audit_export_is_role_restricted_and_digest_protected(security_client):
     client, db_path = security_client
     for event_type in ("AUTH_DENIED", "AUTH_FORBIDDEN", "LOCAL_EMERGENCY_BLOCK", "STAFF_OVERRIDE"):
         record_security_audit_log(
@@ -30,19 +30,19 @@ def test_us20_audit_export_is_role_restricted_and_digest_protected(security_clie
     )
     log_batch_run(
         db_path,
-        batch_id="us20-failed-batch",
+        batch_id="plpt88-failed-batch",
         status="FAILED",
         error_message="drill test failure",
     )
 
     assert client.get("/api/v1/admin/audit-logs/export").status_code == 401
-    sales = _login(client, "us20_sales", "SALES_READER")
+    sales = _login(client, "plpt88_sales", "SALES_READER")
     assert client.get(
         "/api/v1/admin/audit-logs/export",
         headers=_headers(sales),
     ).status_code == 403
 
-    reviewer = _login(client, "us20_reviewer", "MODEL_REVIEWER")
+    reviewer = _login(client, "plpt88_reviewer", "MODEL_REVIEWER")
     response = client.get(
         "/api/v1/admin/audit-logs/export?format=csv",
         headers=_headers(reviewer),
@@ -70,7 +70,7 @@ def test_us20_audit_export_is_role_restricted_and_digest_protected(security_clie
             pass
         else:
             raise AssertionError("Audit log update unexpectedly succeeded")
-    admin = _login(client, "us20_admin", "ADMINISTRATOR")
+    admin = _login(client, "plpt88_admin", "ADMINISTRATOR")
     json_response = client.get(
         "/api/v1/admin/audit-logs/export?format=json",
         headers=_headers(admin),
@@ -80,9 +80,21 @@ def test_us20_audit_export_is_role_restricted_and_digest_protected(security_clie
     body = json.loads(json_response.content)
     assert body["manifest"]["row_count"] >= 4
     assert body["manifest"]["payload_sha256"] == json_response.headers["X-Audit-Payload-SHA256"]
+    assert any(
+        row["event_type"] == "AUTH_DENIED"
+        and row["endpoint"] == "/api/v1/admin/audit-logs/export"
+        and row["status_code"] == 401
+        for row in body["rows"]
+    )
+    assert any(
+        row["event_type"] == "AUTH_FORBIDDEN"
+        and row["endpoint"] == "/api/v1/admin/audit-logs/export"
+        and row["status_code"] == 403
+        for row in body["rows"]
+    )
 
 
-def test_us20_existing_audit_rows_are_migrated_into_hash_chain(tmp_path: Path):
+def test_plpt88_existing_audit_rows_are_migrated_into_hash_chain(tmp_path: Path):
     db_path = tmp_path / "legacy-audit.db"
     with sqlite3.connect(str(db_path)) as conn:
         conn.execute(
@@ -118,8 +130,8 @@ def test_us20_existing_audit_rows_are_migrated_into_hash_chain(tmp_path: Path):
             raise AssertionError("Audit log delete unexpectedly succeeded")
 
 
-def test_us20_incident_drill_writes_reports_and_releases_hold(tmp_path: Path):
-    db_path = tmp_path / "us20-drill.db"
+def test_plpt87_incident_drill_writes_reports_and_releases_hold(tmp_path: Path):
+    db_path = tmp_path / "plpt87-drill.db"
     report_dir = tmp_path / "reports"
     report = run_four_hour_incident_drill(
         db_path,
@@ -132,6 +144,9 @@ def test_us20_incident_drill_writes_reports_and_releases_hold(tmp_path: Path):
     persisted = json.loads(json_path.read_text(encoding="utf-8"))
     assert report["overall_status"] == "PASS"
     assert report["elapsed_hours"] <= 4
+    assert report["phases"]["hour_0_1"]["api_export_freeze"] is True
+    assert report["phases"]["hour_1_2"]["audit_log_count"] >= 2
+    assert report["phases"]["hour_2_4"]["report_generated"] is True
     assert persisted["four_hour_sla_passed"] is True
     assert markdown_path.exists()
     assert "Hour 0–1" in markdown_path.read_text(encoding="utf-8")
@@ -140,13 +155,13 @@ def test_us20_incident_drill_writes_reports_and_releases_hold(tmp_path: Path):
     assert get_active_incident_hold(db_path) is None
 
 
-def test_us20_incident_hold_freezes_serving_but_allows_audit_preservation(security_client):
+def test_plpt87_incident_hold_freezes_serving_but_allows_audit_preservation(security_client):
     client, db_path = security_client
-    admin = _login(client, "us20_freeze_admin", "ADMINISTRATOR")
+    admin = _login(client, "plpt87_freeze_admin", "ADMINISTRATOR")
     activate_emergency_hold(
         db_path,
-        reason="US-20 API freeze test",
-        triggered_by="us20_freeze_admin",
+        reason="PLPT-87 API freeze test",
+        triggered_by="plpt87_freeze_admin",
     )
 
     frozen = client.get("/api/v1/workspace/queue", headers=_headers(admin))

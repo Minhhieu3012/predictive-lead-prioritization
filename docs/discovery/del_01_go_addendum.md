@@ -247,17 +247,17 @@ Quy mô vận hành chuẩn của hệ thống: tối đa **20 người dùng đ
 2. **Báo giá tách dòng 6 khoản mục & Tổng TCO 3 năm (36 tháng) bằng VND kèm Thuế VAT (`DEL 05` / `Part 11`):**
    * Toàn bộ số liệu Annex E ở Bảng 4.1 là **mô hình số học tham chiếu đấu thầu (chưa bao gồm VAT)**, không phải báo giá hợp đồng cố định hay cam kết ROI. Bảng tách dòng chuẩn hóa 6 khoản mục bắt buộc (`Discovery có trần`, `Rules thuần túy`, `Chi phí tái tạo dữ liệu`, `Phần tăng thêm Predictive`, `Giờ công phía Purchaser`, `Tổng TCO 3 năm bằng VND trước & sau VAT`) đồng bộ trực tiếp với [`docs/handover/del05_del06_tco_sla_and_deletion_checklist.md`](../handover/del05_del06_tco_sla_and_deletion_checklist.md):
 
-| Khoản mục tách dòng (`DEL 05` / `Part 11`) | Tuyến 1: **Rules-Only** (VND) | Tuyến 2: **Configured CRM** (20 users, VND) | Tuyến 3: **Rules + Predictive ML** (VND) |
+| Khoản mục tách dòng (`DEL 05` / `Part 11` — khớp Annex E) | Tuyến 1: **Rules-Only** (VND) | Tuyến 2: **Configured CRM** (20 users, VND) | Tuyến 3: **Rules + Predictive ML** (VND) |
 | :--- | ---: | :--- | ---: |
 | **Gói Discovery có trần (`DEL 01 / Gate G0`)** | `12.000.000` | `12.000.000` | `12.000.000` |
 | **Triển khai Rules / Cấu hình CRM ban đầu** | `18.000.000` | `40.000.000 – 100.000.000` | `18.000.000` |
-| **Chi phí tái tạo & chuẩn hóa dữ liệu (`Data reconstruction`)** | `3.000.000` | Tùy phạm vi migration CRM | `27.000.000` *(+`24tr` tái tạo `t0` & nhãn 60d)* |
-| **Chi phí phát triển & kiểm định Predictive ML tăng thêm** | `0` | N/A *(tùy add-on AI của hãng)* | `63.000.000` |
-| **Quy đổi giờ công nội bộ phía Purchaser (`Owner hours`, 3 năm)** | `27.600.000` *(~40h đầu + 4h/th)* | `>= 27.600.000` | `75.000.000` *(~140h đầu + 10h/th)* |
-| **Hạ tầng Cloud VN / License SaaS (36 tháng)** | `36.000.000` *(`1,0tr/th`)* | `180.000.000 – 1.080.000.000` | `97.200.000` *(`2,7tr/th`, không GPU/LLM)* |
-| **Tổng TCO 3 năm (36 tháng — chưa VAT)** | **`96.600.000`** | **`232.000.000 – 1.192.000.000+`** | **`292.200.000`** *(+`195,6tr` vs Rules)* |
-| **Thuế VAT tham chiếu (`10%` trên dịch vụ/hạ tầng ngoài)** | `6.900.000` | `10%` theo hóa đơn hãng | `21.720.000` |
-| **TỔNG TCO 3 NĂM (36 tháng — ĐÃ GỒM VAT THAM CHIẾU)** | **`103.500.000 VND`** | **`255.200.000 – 1.311.200.000+ VND`** | **`313.920.000 VND`** |
+| **Chi phí tái tạo & chuẩn hóa dữ liệu (`Data reconstruction`)** | `0` *(trong `30tr` Rules)* | Tùy phạm vi migration CRM | `24.000.000` *(tái tạo `t0` & nhãn 60d)* |
+| **Chi phí phát triển & kiểm định Predictive ML tăng thêm** | `0` | N/A *(tùy add-on AI của hãng)* | `66.000.000` *(tổng nhà cung cấp `120tr`)* |
+| **Quy đổi giờ công nội bộ phía Purchaser (`Owner hours`, 3 năm)** | `27.600.000` *(40h đầu + 4h/th)* | `>= 27.600.000` | `55.200.000` *(80h đầu + 8h/th)* |
+| **Hạ tầng Cloud VN & vận hành ngoài (3th đầu + 36th vận hành)** | `39.000.000` *(`3tr + 36×1tr`)* | `180.000.000 – 1.080.000.000` | `117.000.000` *(`9tr + 36×3tr`, không GPU/LLM)* |
+| **Tổng TCO 3 năm (Prelaunch + 36 tháng — chưa VAT)** | **`96.600.000`** | **`232.000.000 – 1.192.000.000+`** | **`292.200.000`** *(+`195,6tr` vs Rules)* |
+| **Thuế VAT tham chiếu (`10%` trên dịch vụ/hạ tầng ngoài)** | `6.900.000` | `10%` theo hóa đơn hãng | `23.700.000` |
+| **TỔNG TCO 3 NĂM (ĐÃ GỒM VAT THAM CHIẾU)** | **`103.500.000 VND`** | **`255.200.000 – 1.311.200.000+ VND`** | **`315.900.000 VND`** |
 
    * *Ghi chú thuế VAT & SLA:* Dịch vụ phần mềm có thể thuộc diện không chịu VAT theo Luật Thuế GTGT VN, còn dịch vụ hạ tầng/tư vấn chịu `10%` (hoặc `8%` theo Nghị quyết giảm VAT hiện hành tại thời điểm ký phụ lục); SLA sẵn sàng **99.5%** (`08:00–17:00` VN) và Checklist xóa `SEC 07` chi tiết tại [`del05_del06_tco_sla_and_deletion_checklist.md`](../handover/del05_del06_tco_sla_and_deletion_checklist.md).
 3. **Tiến độ Thanh toán Thương mại theo RFP Mục 12 (Trang 14):**

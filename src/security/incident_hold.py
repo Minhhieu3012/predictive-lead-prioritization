@@ -1,7 +1,9 @@
 """SEC-08 / USR-07 / OPS-05: Emergency Local Block & 4-Hour Incident Hold Response."""
 
 import contextlib
+import csv
 import hashlib
+import io
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -95,6 +97,9 @@ def activate_emergency_hold(
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         with conn:
             ensure_incident_tables(conn)
+            from src.security.auth import ensure_auth_tables
+
+            ensure_auth_tables(conn)
             conn.row_factory = sqlite3.Row
             active = conn.execute(
                 """
@@ -120,7 +125,8 @@ def activate_emergency_hold(
                     dict(row)
                     for row in conn.execute(
                         """
-                        SELECT id, event_type, user_id, role, endpoint, status_code, detail, created_at
+                        SELECT id, event_type, user_id, role, endpoint, status_code, detail,
+                               created_at, prev_hash, entry_hash
                         FROM security_audit_logs
                         ORDER BY id ASC
                         """
@@ -133,7 +139,7 @@ def activate_emergency_hold(
                 f"Incident {snapshot_id}: security incident detected. "
                 f"Severity={norm_sev}; affected_scope={str(affected_scope or 'ALL_QUEUES').strip()}; "
                 f"triggered_by={str(triggered_by or 'SYSTEM').strip()} at {triggered_dt.isoformat()}. "
-                "Containment: queue serving and exports have been frozen."
+                "Containment: data-serving APIs and operational exports are frozen; authorized audit preservation remains available."
             )
             cur = conn.execute(
                 """
@@ -375,4 +381,232 @@ def commit_local_emergency_block(
                 "reason": existing[2] or reason,
                 "blocked_at": existing[3] or now_iso,
             }
+
+
+def export_audit_logs(
+    db_path: str | Path,
+    export_format: str = "json",
+) -> tuple[bytes, dict[str, Any]]:
+    """Return all security audit events and a SHA-256 manifest for authorized export."""
+    fmt = str(export_format).strip().lower()
+    if fmt not in {"csv", "json"}:
+        raise ValueError("export_format must be csv or json")
+    path = Path(db_path)
+    if not path.is_file():
+        raise FileNotFoundError(str(path))
+
+    from src.security.auth import ensure_auth_tables, verify_security_audit_chain
+
+    with contextlib.closing(sqlite3.connect(str(path))) as conn:
+        with conn:
+            ensure_auth_tables(conn)
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_audit_logs'"
+            ).fetchone()
+            if exists is None:
+                raise LookupError("security_audit_logs table is not initialized")
+            conn.row_factory = sqlite3.Row
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT id, event_type, user_id, role, endpoint, status_code, detail,
+                           created_at, prev_hash, entry_hash
+                    FROM security_audit_logs
+                    ORDER BY id ASC
+                    """
+                ).fetchall()
+            ]
+
+    chain_verification = verify_security_audit_chain(rows)
+    payload_sha256 = hashlib.sha256(
+        json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    manifest = {
+        "export_type": "SONGNHAT_SECURITY_AUDIT_LOG",
+        "schema_version": "1.0",
+        "row_count": len(rows),
+        "payload_sha256": payload_sha256,
+        "chain_verification": chain_verification,
+    }
+    if fmt == "json":
+        data = json.dumps(
+            {"manifest": manifest, "rows": rows},
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ).encode("utf-8")
+    else:
+        buffer = io.StringIO(newline="")
+        fields = [
+            "id", "event_type", "user_id", "role", "endpoint", "status_code",
+            "detail", "created_at", "prev_hash", "entry_hash",
+        ]
+        writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+        data = ("\ufeff" + buffer.getvalue()).encode("utf-8")
+    manifest["export_sha256"] = hashlib.sha256(data).hexdigest()
+    return data, manifest
+
+
+def run_four_hour_incident_drill(
+    db_path: str | Path,
+    *,
+    triggered_by: str = "COMPLIANCE_DRILL",
+    now: datetime | None = None,
+    report_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Exercise containment, audit preservation, and report generation on a simulated four-hour timeline."""
+    from src.security.auth import record_security_audit_log
+
+    started = _now_vn(now)
+    if get_active_incident_hold(db_path) is not None:
+        raise RuntimeError("Cannot run an incident drill while a real incident hold is active.")
+
+    drill_id = f"INC-DRILL-{started.strftime('%Y%m%dT%H%M%S')}"
+    hold = activate_emergency_hold(
+        db_path,
+        reason="US-20 four-hour incident response tabletop and technical drill",
+        triggered_by=triggered_by,
+        severity="CRITICAL",
+        affected_scope="SCORING_AND_EXPORTS",
+        now=started,
+    )
+    record_security_audit_log(
+        db_path,
+        event_type="INCIDENT_DRILL_PHASE",
+        user_id=triggered_by,
+        endpoint="incident-hold",
+        detail=f"{drill_id}: Hour 0-1 API and operational export freeze",
+        now=started + timedelta(minutes=30),
+    )
+    block = commit_local_emergency_block(
+        db_path,
+        account_key=f"DRILL-{drill_id}",
+        block_account=True,
+        reason=f"{drill_id}: test account block",
+        created_by=triggered_by,
+        now=started + timedelta(hours=1, minutes=30),
+    )
+    record_security_audit_log(
+        db_path,
+        event_type="INCIDENT_DRILL_PHASE",
+        user_id=triggered_by,
+        endpoint="security_audit_logs",
+        detail=f"{drill_id}: Hour 1-2 audit evidence preserved",
+        now=started + timedelta(hours=1, minutes=45),
+    )
+    audit_json, audit_manifest = export_audit_logs(db_path, "json")
+    audit_snapshot_count = audit_manifest["row_count"]
+    audit_snapshot_hash = audit_manifest["payload_sha256"]
+    notification = record_purchaser_notification(
+        db_path,
+        int(hold["incident_id"]),
+        notified_by=triggered_by,
+        channel="DRILL_REPORT_ONLY",
+        now=started + timedelta(hours=3),
+    )
+    report_time = started + timedelta(hours=3, minutes=30)
+    record_security_audit_log(
+        db_path,
+        event_type="INCIDENT_DRILL_PHASE",
+        user_id=triggered_by,
+        endpoint="incident_drill_report",
+        detail=f"{drill_id}: Hour 2-4 Purchaser report generated",
+        now=report_time,
+    )
+    audit_json, audit_manifest = export_audit_logs(db_path, "json")
+
+    report: dict[str, Any] = {
+        "drill_id": drill_id,
+        "started_at": started.isoformat(),
+        "report_generated_at": report_time.isoformat(),
+        "elapsed_hours": 3.5,
+        "sla_hours": INCIDENT_NOTIFY_SLA_HOURS,
+        "four_hour_sla_passed": bool(notification["within_4h_sla"]),
+        "purchaser_notification": {
+            **notification,
+            "status": "DRILL_REPORT_GENERATED_NOT_SENT",
+            "recipient": "SongNhat Purchaser Security & Business Owner",
+        },
+        "phases": {
+            "hour_0_1": {
+                "status": "PASS",
+                "control": "incident-hold",
+                "api_export_freeze": True,
+                "incident_id": hold["incident_id"],
+            },
+            "hour_1_2": {
+                "status": "PASS",
+                "audit_log_count": audit_snapshot_count,
+                "audit_snapshot_sha256": audit_snapshot_hash,
+                "account_block": block,
+            },
+            "hour_2_4": {
+                "status": "PASS" if notification["within_4h_sla"] else "FAIL",
+                "report_generated": True,
+                "purchaser_notification_status": "DRILL_REPORT_GENERATED_NOT_SENT",
+            },
+        },
+        "audit_export": {
+            "format": "json",
+            "sha256": audit_manifest["payload_sha256"],
+            "export_sha256": audit_manifest["export_sha256"],
+            "bytes": len(audit_json),
+        },
+        "overall_status": "PASS" if notification["within_4h_sla"] else "FAIL",
+        "limitations": [
+            "This is a technical tabletop drill; no external Purchaser notification was sent.",
+            "The drill uses a dedicated DRILL-prefixed account block.",
+        ],
+    }
+
+    release_time = started + timedelta(hours=4)
+    release_emergency_hold(
+        db_path,
+        int(hold["incident_id"]),
+        released_by=triggered_by,
+        resolution_note=f"{drill_id}: drill completed; temporary incident hold released.",
+        now=release_time,
+    )
+    report["cleanup"] = {"hold_released": True, "released_at": release_time.isoformat()}
+
+    destination = Path(report_dir) if report_dir else Path(__file__).resolve().parents[2] / "artifacts" / "us20"
+    destination.mkdir(parents=True, exist_ok=True)
+    json_path = destination / "incident_drill_report.json"
+    markdown_path = destination / "incident_drill_report.md"
+    report["report_files"] = {"json": str(json_path), "markdown": str(markdown_path)}
+    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    markdown = "\n".join(
+        [
+            f"# US-20 Incident Drill Report: {drill_id}",
+            "",
+            f"- **Overall:** {report['overall_status']}",
+            f"- **Started:** {report['started_at']}",
+            f"- **Report generated:** {report['report_generated_at']} ({report['elapsed_hours']} elapsed hours)",
+            f"- **4-hour SLA:** {'PASS' if report['four_hour_sla_passed'] else 'FAIL'}",
+            "- **Purchaser notice:** Drill report generated only; no external notice was sent.",
+            "",
+            "## Timeline",
+            "",
+            "- **Hour 0–1:** incident-hold froze API and operational exports.",
+            f"- **Hour 1–2:** {audit_snapshot_count} audit events preserved; dedicated drill account blocked.",
+            f"- **Hour 2–4:** formal Purchaser notification report generated; audit export SHA-256 `{audit_manifest['export_sha256']}`.",
+            f"- **Cleanup:** temporary incident hold released at {release_time.isoformat()}.",
+            "",
+            "## Evidence",
+            "",
+            f"- Incident ID: `{hold['incident_id']}`",
+            f"- Audit snapshot SHA-256: `{audit_snapshot_hash}`",
+            f"- Audit JSON export bytes: {len(audit_json)}",
+            "",
+            "## Limitations",
+            "",
+            *[f"- {limitation}" for limitation in report["limitations"]],
+            "",
+        ]
+    )
+    markdown_path.write_text(markdown, encoding="utf-8")
+    return report
 

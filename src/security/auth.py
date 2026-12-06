@@ -32,6 +32,40 @@ VALID_ROLES = {
     "ADMINISTRATOR",
 }
 
+_AUDIT_HASH_FIELDS = (
+    "event_type",
+    "user_id",
+    "role",
+    "endpoint",
+    "status_code",
+    "detail",
+    "created_at",
+)
+
+
+def _security_audit_entry_hash(entry: dict[str, Any], prev_hash: str) -> str:
+    canonical = json.dumps(
+        {
+            **{field: entry.get(field) for field in _AUDIT_HASH_FIELDS},
+            "prev_hash": prev_hash,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def verify_security_audit_chain(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    previous_hash = "GENESIS"
+    for row in rows:
+        if row.get("prev_hash") != previous_hash or not row.get("entry_hash"):
+            return {"verified": False, "reason": "BROKEN_HASH_CHAIN", "row_count": len(rows)}
+        if _security_audit_entry_hash(row, previous_hash) != row["entry_hash"]:
+            return {"verified": False, "reason": "ENTRY_HASH_MISMATCH", "row_count": len(rows)}
+        previous_hash = str(row["entry_hash"])
+    return {"verified": True, "reason": "CHAIN_VALID", "row_count": len(rows)}
+
 
 def get_env_mode() -> str:
     """SEC-06 / PLPT-55: Xác định môi trường vận hành (development | evaluation | production)."""
@@ -113,8 +147,52 @@ def ensure_auth_tables(conn: sqlite3.Connection) -> None:
             endpoint TEXT,
             status_code INTEGER,
             detail TEXT,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            prev_hash TEXT,
+            entry_hash TEXT
         )
+        """
+    )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(security_audit_logs)").fetchall()}
+    if "prev_hash" not in columns:
+        conn.execute("ALTER TABLE security_audit_logs ADD COLUMN prev_hash TEXT")
+    if "entry_hash" not in columns:
+        conn.execute("ALTER TABLE security_audit_logs ADD COLUMN entry_hash TEXT")
+
+    audit_rows = conn.execute(
+        """
+        SELECT id, event_type, user_id, role, endpoint, status_code, detail, created_at,
+               prev_hash, entry_hash
+        FROM security_audit_logs ORDER BY id ASC
+        """
+    ).fetchall()
+    if audit_rows and all(not row[8] and not row[9] for row in audit_rows):
+        previous_hash = "GENESIS"
+        for row in audit_rows:
+            entry = dict(zip(_AUDIT_HASH_FIELDS, row[1:8]))
+            entry_hash = _security_audit_entry_hash(entry, previous_hash)
+            conn.execute(
+                "UPDATE security_audit_logs SET prev_hash = ?, entry_hash = ? WHERE id = ?",
+                (previous_hash, entry_hash, row[0]),
+            )
+            previous_hash = entry_hash
+
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS security_audit_logs_no_update
+        BEFORE UPDATE ON security_audit_logs
+        BEGIN
+            SELECT RAISE(ABORT, 'security_audit_logs is append-only');
+        END
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS security_audit_logs_no_delete
+        BEFORE DELETE ON security_audit_logs
+        BEGIN
+            SELECT RAISE(ABORT, 'security_audit_logs is append-only');
+        END
         """
     )
 
@@ -136,14 +214,33 @@ def record_security_audit_log(
     ts = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0).isoformat()
     with contextlib.closing(sqlite3.connect(str(p))) as conn:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
             ensure_auth_tables(conn)
+            previous = conn.execute(
+                "SELECT entry_hash FROM security_audit_logs ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            prev_hash = str(previous[0]) if previous and previous[0] else "GENESIS"
+            entry = {
+                "event_type": event_type,
+                "user_id": user_id,
+                "role": role,
+                "endpoint": endpoint,
+                "status_code": status_code,
+                "detail": detail,
+                "created_at": ts,
+            }
+            entry_hash = _security_audit_entry_hash(entry, prev_hash)
             conn.execute(
                 """
                 INSERT INTO security_audit_logs (
-                    event_type, user_id, role, endpoint, status_code, detail, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    event_type, user_id, role, endpoint, status_code, detail, created_at,
+                    prev_hash, entry_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (event_type, user_id, role, endpoint, status_code, detail, ts),
+                (
+                    event_type, user_id, role, endpoint, status_code, detail, ts,
+                    prev_hash, entry_hash,
+                ),
             )
             conn.commit()
 

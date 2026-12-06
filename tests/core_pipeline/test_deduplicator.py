@@ -296,25 +296,65 @@ class TestMultiChannelDeduplication(unittest.TestCase):
         self.assertEqual(count_clean, 1)
         self.assertEqual(count_logs, 1)
 
-    def test_live_songnhat_db_integrity(self):
+    def test_synthetic_db_integrity(self):
         """
-        Kiểm chứng thực tế trên file data/songnhat.db:
-        - raw_enquiries: 1.250 dòng
-        - clean_enquiries: 969 dòng
-        - merge_logs / merge_audit_log: 281 dòng
-        - Số dòng ở clean_enquiries ít hơn raw_enquiries đúng bằng số dòng trùng:
-          1250 - 969 = 281 dòng trùng.
+        Kiểm chứng số liệu gộp và audit trên DB synthetic cô lập:
+        số dòng giảm sau gộp phải bằng số bản ghi trùng.
         """
-        live_db = Path("data/songnhat.db")
-        if not live_db.exists():
-            self.skipTest("Không tìm thấy data/songnhat.db")
+        with sqlite3.connect(self.db_path) as conn:
+            self._create_raw_enquiries_table(conn)
+            conn.executemany(
+                """
+                INSERT INTO raw_enquiries (
+                    enquiry_id, account_key, t0_time, extraction_time,
+                    product_family, source, enquiry_channel_at_t0
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        "SYN-001",
+                        "ACCT-SYN-01",
+                        "2026-01-01T08:00:00+07:00",
+                        "2026-01-01T09:00:00+07:00",
+                        "Motor_DongCo",
+                        "Website",
+                        "Website",
+                    ),
+                    (
+                        "SYN-002",
+                        "ACCT-SYN-01",
+                        "2026-01-01T10:00:00+07:00",
+                        "2026-01-01T11:00:00+07:00",
+                        "Motor_DongCo",
+                        "Direct Sales",
+                        "Email",
+                    ),
+                    (
+                        "SYN-003",
+                        "ACCT-SYN-02",
+                        "2026-01-02T08:00:00+07:00",
+                        "2026-01-02T09:00:00+07:00",
+                        "Transmission_HopSo",
+                        "Website",
+                        "Website",
+                    ),
+                    (
+                        "SYN-004",
+                        "ACCT-SYN-02",
+                        "2026-01-02T10:00:00+07:00",
+                        "2026-01-02T11:00:00+07:00",
+                        "Transmission_HopSo",
+                        "Direct Sales",
+                        "Email",
+                    ),
+                ],
+            )
 
-        stats = deduplicate_enquiries(live_db)
+        stats = deduplicate_enquiries(self.db_path)
         self.assertEqual(stats["status"], "SUCCESS")
-        self.assertEqual(stats["raw_count"], 1250)
-        self.assertGreater(stats["clean_count"], 0)
-        self.assertLess(stats["clean_count"], stats["raw_count"])
-        self.assertGreater(stats["duplicates_count"], 0)
+        self.assertEqual(stats["raw_count"], 4)
+        self.assertEqual(stats["clean_count"], 2)
+        self.assertEqual(stats["duplicates_count"], 2)
         self.assertEqual(stats["merge_logs_count"], stats["duplicates_count"])
         self.assertEqual(stats["merge_audit_log_count"], stats["duplicates_count"])
         self.assertTrue(stats["math_check_passed"])

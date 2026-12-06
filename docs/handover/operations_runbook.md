@@ -58,9 +58,9 @@
    5. **Ghi nhật ký kiểm toán & Mở khóa:** Ghi biên bản kiểm toán vào `recovery_audit_logs` (đo `rto_elapsed_seconds`, `rpo_hours_estimate`, `replayed_blocks`, `replayed_deletions`, `api_locked_during_restore = true`) rồi mới gỡ khóa `HOLD_RESTORE_IN_PROGRESS`.
 3. **Lộ trình hoàn thiện vận hành (`Sprint 5`, `WP 06`, tuần 10–12):**
    - Nền tảng sao lưu và nhật ký xóa được thiết lập ở Sprint 4 và chuyển tiếp hoàn thiện quy trình diễn tập khôi phục tự động + kiểm chứng replay tại **Sprint 5 (`WP 06`, tuần 10–12)**; khi lên hạ tầng Cloud VN sản xuất, `ADMINISTRATOR` phải chạy lại diễn tập thực tế trên hạ tầng thật trước khi đóng Gate G4.
-4. **Giới hạn & Tác động lên mô hình đã huấn luyện (`SEC 07` / Annex F):**
-   - Mô hình chỉ dùng đặc trưng pre-`t0` đã khử PII (không lưu PII trong trọng số), nhưng hệ thống công bố trung thực không cam kết *machine unlearning* tuyệt đối trên artifact mô hình đã huấn luyện trước đó.
-   - Bản ghi bị hạn chế/xóa bị chặn lập tức ở tầng phục vụ/chấm điểm; hệ thống **không tự động retrain (`auto_retrain_enabled = false`)**. Nếu khối lượng xóa/rút lại ảnh hưởng đáng kể tới tập huấn luyện hoặc chất lượng xếp hạng, `MODEL_REVIEWER` & `ADMINISTRATOR` đánh giá có kiểm soát để quyết định khóa ngay về `FALLBACK_RULES_BASELINE` hoặc huấn luyện lại thủ công kèm tái duyệt Gate G1.
+4. **Giới hạn & Tác động lên mô hình đã huấn luyện (`SEC 07` / `Annex C` / `Annex F`):**
+   - Mô hình chỉ dùng đặc trưng pre-`t0` đã khử PII (không lưu PII trong trọng số), nhưng hệ thống công bố trung thực không cam kết *perfect machine unlearning* trên artifact mô hình đã huấn luyện trước đó.
+   - Bản ghi bị hạn chế/xóa bị chặn lập tức ở tầng phục vụ/chấm điểm; hệ thống **không tự động retrain (`auto_retrain_enabled = false`)**. Mọi tác động của lệnh xóa/hiệu chỉnh lên tạo tác mô hình được xử lý theo **Bảng Tiêu chí Quyết định 3 Cấp độ** (`Immediate Serving Suppression` / `Restricting an Artifact` / `Governed Manual Retraining` hoặc `Retiring a Model`) tại [`del05_del06_tco_sla_and_deletion_checklist.md`](./del05_del06_tco_sla_and_deletion_checklist.md) (Mục 3.2).
 
 ---
 
@@ -84,7 +84,7 @@ Hệ thống SongNhat AI-02 chỉ là công cụ hỗ trợ sắp xếp thứ t�
 
 ### 6.1. Điều kiện kích hoạt chế độ dự phòng thủ công
 Kích hoạt ngay lập tức khi xảy ra bất kỳ tình huống nào sau đây:
-- Hệ thống SongNhat AI-02 tạm ngừng hoạt động hoặc gián đoạn kết nối.
+- Hệ thống SongNhat AI-02 tạm ngừng hoạt động hoặc phát sinh gián đoạn từ nhà cung cấp hạ tầng Cloud VN / mạng / chứng chỉ TLS tới ứng dụng.
 - Hệ thống đang ở trạng thái khóa sự cố **`INCIDENT_HOLD`** (trong cửa sổ xử lý 4 giờ theo `SEC 08`).
 - Hệ thống đang khóa dữ liệu quá hạn 24 giờ (**`HOLD_STALE_DATA` / `HTTP 423`**).
 - Hệ thống đang khóa khôi phục bản sao lưu và replay danh sách chặn/xóa (**`HOLD_RESTORE_IN_PROGRESS` / `HTTP 503`**).
@@ -93,10 +93,11 @@ Kích hoạt ngay lập tức khi xảy ra bất kỳ tình huống nào sau đ�
 1. **Chuyển ngay sang phân loại thủ công (*Manual Triage*):** `SUPERVISOR` thông báo cho nhóm `SALES_READER` chuyển trực tiếp sang làm việc trên **CRM/ERP nguồn** và các hộp thư/kênh tiếp nhận gốc (`Email`, `Phone`, `Website`, `Zalo`, `Direct Sales`) mà **không chờ hệ thống AI-02 khôi phục**.
 2. **Xử lý ngay mọi yêu cầu dịch vụ/khẩn cấp theo SLA hiện hữu:** Mọi yêu cầu khẩn cấp (`TIER_0` / `is_urgent_replacement`, sự cố dừng máy, yêu cầu dịch vụ khẩn, hồ sơ sát hạn hợp đồng `contract_due_date`) phải được ưu tiên tiếp nhận và xử lý ngay lập tức theo đúng SLA dịch vụ hiện hành của SongNhat.
 3. **Kiểm tra quyền liên hệ gốc tại CRM:** Trước mọi thao tác liên hệ khách hàng trong chế độ thủ công, nhân viên vẫn bắt buộc kiểm tra trạng thái quyền liên hệ hợp pháp nguồn chuẩn trên CRM gốc và lưu lại hồ sơ đã xử lý/từ chối liên hệ.
+4. **Báo cáo gián đoạn đầu-cuối của nhà cung cấp hạ tầng/dịch vụ (*Report end-to-end provider disruption*):** Trong khi duy trì **quy trình phân loại thủ công (*Manual Triage*) và xử lý dịch vụ khẩn cấp hoạt động liên tục không gián đoạn**, `ADMINISTRATOR` (phối hợp đầu mối vận hành nhà cung cấp) bắt buộc lập và gửi **báo cáo gián đoạn đầu-cuối của nhà cung cấp (*end-to-end provider disruption report*)** ghi nhận đầy đủ chuỗi mốc thời gian `UTC+7` từ tầng **hạ tầng / Cloud VN / mạng / chứng chỉ TLS / nhà cung cấp dịch vụ** đến tầng **ứng dụng API & Workspace AI-02** (thời điểm phát hiện, phạm vi ảnh hưởng, mốc xác nhận `<= 2 giờ làm việc` và mục tiêu khoanh vùng `<= 4 giờ làm việc` trong khung `08:00–17:00` giờ VN theo `Part 9`; hoặc hạn thông báo `<= 4 giờ trôi qua` nếu là sự cố dữ liệu/chấm điểm nghiêm trọng theo `SEC 08`), gửi thông báo trực tiếp tới **`Purchaser Sponsor`** và **`Privacy & Security Owners`** (kèm bản sao cho `Sales Owner` để điều phối vận hành) và lưu vết vào `security_audit_logs` để đối chiếu SLA sẵn sàng **`99.5%`**.
 
 ### 6.3. Đối chiếu đồng bộ lại khi dịch vụ khôi phục
-1. **Xác nhận mở khóa dịch vụ:** `ADMINISTRATOR` xác nhận `GET /api/v1/admin/security-readiness` đạt chuẩn (đã hoàn tất replay `blocked_accounts` & `deletion_withdrawal_logs` nếu phục hồi từ backup) và thông báo gỡ chế độ dự phòng cho `SUPERVISOR` & `DATA_STEWARD`.
+1. **Xác nhận mở khóa dịch vụ & chốt báo cáo gián đoạn:** `ADMINISTRATOR` xác nhận `GET /api/v1/admin/security-readiness` đạt chuẩn (đã hoàn tất replay `blocked_accounts` & `deletion_withdrawal_logs` nếu phục hồi từ backup), gửi bản chốt thời gian gián đoạn đầu-cuối & nguyên nhân gốc cho **`Purchaser Sponsor`** và **`Privacy & Security Owners`**, đồng thời thông báo gỡ chế độ dự phòng cho `SUPERVISOR` & `DATA_STEWARD`.
 2. **Nạp đồng bộ CSV từ CRM nguồn:** `DATA_STEWARD` xuất và nạp cặp tệp `enquiries_snapshot.csv` & `outcome_events.csv` mới nhất (cơ chế nạp tăng trưởng bất biến `DAT 07` đảm bảo không ghi đè trạng thái mới hơn bằng dữ liệu cũ).
 3. **Đối chiếu trạng thái xử lý & lệnh chặn phát sinh:** `SUPERVISOR` và `SALES_READER` rà soát các yêu cầu đã xử lý thủ công trong thời gian gián đoạn (ghi nhận kết quả rà soát hoặc thực hiện `POST /api/v1/workspace/block` ngay cho các yêu cầu rút đồng ý/ngừng liên hệ phát sinh trong lúc hệ thống ngừng) để hàng đợi AI-02 khớp 100% với CRM nguồn.
 
-> *Quy trình này đồng bộ với Hướng dẫn 5 Vai trò tại [user_guide_5_roles.md](./user_guide_5_roles.md) (Mục 6) và Hồ sơ Gate G3/G4 tại [pilot_evidence_and_gate_g3_g4_dossier.md](../governance/pilot_evidence_and_gate_g3_g4_dossier.md).*
+> *Quy trình này đồng bộ với Hướng dẫn 5 Vai trò tại [user_guide_5_roles.md](./user_guide_5_roles.md) (Mục 6), Khung DEL 05/06 tại [del05_del06_tco_sla_and_deletion_checklist.md](./del05_del06_tco_sla_and_deletion_checklist.md), Hướng dẫn Thoát Hệ thống tại [portable_exit_guide.md](./portable_exit_guide.md) và Hồ sơ Gate G3/G4 tại [pilot_evidence_and_gate_g3_g4_dossier.md](../governance/pilot_evidence_and_gate_g3_g4_dossier.md).*

@@ -1,6 +1,6 @@
 {
-  "dossier_version": "gate-g3-g4-v1.2.0",
-  "generated_at": "2026-12-06T16:08:07+07:00",
+  "dossier_version": "gate-g3-g4-v1.3.0",
+  "generated_at": "2026-12-06T17:02:05+07:00",
   "data_origin": "SYNTHETIC",
   "academic_scope_notice": "Các chỉ số vận hành và kiểm thử hiện tại được thu thập trên dữ liệu SYNTHETIC phục vụ nghiệm thu kỹ thuật Gate G3; chưa thay thế kết quả kinh doanh thực tế (causal revenue) hay bằng chứng vận hành trên dữ liệu địa phương được phép của SongNhat (Part 8 & Part 13).",
   "gate_g3_technical_evidence": {
@@ -78,6 +78,39 @@
         "docs/governance/60_day_outcome_followup_plan.md"
       ]
     },
+    "unresolved_outcome_maturity": {
+      "standard": "Gate G3 / Part 10 / DAT 04 (Unresolved Outcome Maturity Record)",
+      "status": "DEFERRED_UNTIL_60D_MATURITY",
+      "data_origin": "SYNTHETIC",
+      "calendar_maturity_window_days": 60,
+      "pilot_real_outcomes_mature_60d": false,
+      "real_pilot_outcomes_unresolved_pct": 100.0,
+      "total_enquiries_in_db": 1212,
+      "mature_known_outcomes_count": 1162,
+      "unresolved_unknown_outcomes_count": 50,
+      "unresolved_unknown_outcomes_pct": 4.13,
+      "open_24h_unresolved_count": 50,
+      "cohort_maturity_breakdown": {
+        "OPEN_24H": {
+          "total": 50,
+          "mature_known": 0,
+          "unresolved_unknown": 50
+        },
+        "SEALED_LATER_TEST": {
+          "total": 198,
+          "mature_known": 198,
+          "unresolved_unknown": 0
+        },
+        "TRAINING_CANDIDATE": {
+          "total": 964,
+          "mature_known": 964,
+          "unresolved_unknown": 0
+        }
+      },
+      "prohibit_forcing_unknown_to_negative": true,
+      "followup_plan_reference": "docs/governance/60_day_outcome_followup_plan.md",
+      "summary_note": "Ghi nhận tại Gate G3: hiện có 50/1212 hồ sơ (4.13%, trong đó 50 hồ sơ thuộc OPEN_24H) ở trạng thái Unknown/IMMATURE chưa đủ 60 ngày dương lịch; đồng thời 100% kết quả Pilot vận hành thực tế đang ở trạng thái DEFERRED_UNTIL_60D_MATURITY (pilot_real_outcomes_mature_60d = false) do dữ liệu hiện hành là SYNTHETIC và lịch trình nén trước hạn 60 ngày theo docs/governance/60_day_outcome_followup_plan.md."
+    },
     "drift_monitoring": {
       "snapshots_recorded": 11,
       "latest_snapshot": {
@@ -112,6 +145,82 @@
       "docs/governance/pilot_evidence_and_gate_g3_g4_dossier.md",
       "docs/governance/gate_g1_g3_operational_limitations.md",
       "docs/governance/60_day_outcome_followup_plan.md"
+    ]
+  },
+  "unresolved_outcome_maturity": {
+    "standard": "Gate G3 / Part 10 / DAT 04 (Unresolved Outcome Maturity Record)",
+    "status": "DEFERRED_UNTIL_60D_MATURITY",
+    "data_origin": "SYNTHETIC",
+    "calendar_maturity_window_days": 60,
+    "pilot_real_outcomes_mature_60d": false,
+    "real_pilot_outcomes_unresolved_pct": 100.0,
+    "total_enquiries_in_db": 1212,
+    "mature_known_outcomes_count": 1162,
+    "unresolved_unknown_outcomes_count": 50,
+    "unresolved_unknown_outcomes_pct": 4.13,
+    "open_24h_unresolved_count": 50,
+    "cohort_maturity_breakdown": {
+      "OPEN_24H": {
+        "total": 50,
+        "mature_known": 0,
+        "unresolved_unknown": 50
+      },
+      "SEALED_LATER_TEST": {
+        "total": 198,
+        "mature_known": 198,
+        "unresolved_unknown": 0
+      },
+      "TRAINING_CANDIDATE": {
+        "total": 964,
+        "mature_known": 964,
+        "unresolved_unknown": 0
+      }
+    },
+    "prohibit_forcing_unknown_to_negative": true,
+    "followup_plan_reference": "docs/governance/60_day_outcome_followup_plan.md",
+    "summary_note": "Ghi nhận tại Gate G3: hiện có 50/1212 hồ sơ (4.13%, trong đó 50 hồ sơ thuộc OPEN_24H) ở trạng thái Unknown/IMMATURE chưa đủ 60 ngày dương lịch; đồng thời 100% kết quả Pilot vận hành thực tế đang ở trạng thái DEFERRED_UNTIL_60D_MATURITY (pilot_real_outcomes_mature_60d = false) do dữ liệu hiện hành là SYNTHETIC và lịch trình nén trước hạn 60 ngày theo docs/governance/60_day_outcome_followup_plan.md."
+  },
+  "annex_c_retention_approval": {
+    "standard": "Annex C & SEC 04 (Proposed Operational Retention Schedule)",
+    "proposed_operational_limits_not_statutory": true,
+    "legal_and_records_owner_approval_status": "PENDING_OFFICIAL_APPROVAL_BEFORE_REAL_DATA",
+    "approval_owners": [
+      "SongNhat Legal Owner",
+      "SongNhat Records Owner",
+      "Privacy & Security Owners (SongNhat)"
+    ],
+    "proposed_schedule": {
+      "raw_staging_exports": {
+        "duration": "30d",
+        "days": 30,
+        "label_vi": "30 ngày — dữ liệu staging / bản xuất thô (raw staging & raw exports)",
+        "source_policy_key": "raw_exports_retention_days"
+      },
+      "queue_and_audit_logs": {
+        "duration": "12m",
+        "months": 12,
+        "label_vi": "12 tháng — nhật ký hàng đợi & kiểm toán (queue & audit logs)",
+        "source_policy_key": "audit_and_queue_logs_retention_months"
+      },
+      "enquiry_decision_snapshots": {
+        "duration": "24m",
+        "months": 24,
+        "label_vi": "24 tháng — ảnh chụp quyết định hồ sơ (enquiry decision snapshots)",
+        "source_policy_key": "enquiry_decision_snapshots"
+      },
+      "rolling_backups": {
+        "duration": "35d",
+        "days": 35,
+        "label_vi": "35 ngày — bản sao lưu xoay vòng SQLite WAL-safe (rolling backups)",
+        "source_policy_key": "backup_rotation_days"
+      }
+    },
+    "source_policy_constant": "src/ops/backup_restore.py::ANNEX_C_RETENTION_POLICY",
+    "approval_notice": "Các mốc 30 ngày / 12 tháng / 24 tháng / 35 ngày là mốc vận hành đề xuất (proposed operational limits, not statutory retention periods) — CHỜ LEGAL & RECORDS OWNERS SONGNHAT PHÊ DUYỆT CHÍNH THỨC TRƯỚC DỮ LIỆU THẬT.",
+    "references": [
+      "docs/governance/pilot_evidence_and_gate_g3_g4_dossier.md",
+      "docs/handover/del05_del06_tco_sla_and_deletion_checklist.md",
+      "docs/governance/vietnam_compliance_and_subprocessor_dossier.md"
     ]
   },
   "gate_g4_ops_and_exit_evidence": {
@@ -155,15 +264,260 @@
     "neutral_reader_verified": true,
     "portable_exit_verification": {
       "status": "VERIFIED",
-      "verified_at": "2026-12-06T16:08:07+07:00",
+      "verified_at": "2026-12-06T17:02:05+07:00",
       "neutral_reader": "python_stdlib_only",
       "tables_exported": 9,
       "total_records_exported": 3456,
       "verified_files_count": 12,
-      "export_manifest_sha256": "9849a54f5b4bd77e8aa28fa63d18d975b34d17d3a07766650a8bc6744fb9b716",
+      "export_manifest_sha256": "2570167afb8f87470c17da68dd3003b7fffcdfacee212067d93625054e161a81",
       "checksum_mismatches": [],
       "row_count_mismatches": []
     }
+  },
+  "proprietary_dependencies_and_exit_alternatives": {
+    "standard": "Part 6 & DEL 06 / OPS 08 (Proprietary Dependencies & Exit Alternatives)",
+    "proprietary_core_dependencies_count": 0,
+    "proprietary_core_dependencies": [],
+    "open_source_core_stack": [
+      {
+        "component": "Python",
+        "license": "PSF",
+        "license_cost_vnd": 0,
+        "role": "Ngôn ngữ thực thi lõi pipeline, API và kiểm toán"
+      },
+      {
+        "component": "FastAPI",
+        "license": "MIT",
+        "license_cost_vnd": 0,
+        "role": "Khung REST API cho Workspace & kiểm soát RBAC"
+      },
+      {
+        "component": "Uvicorn",
+        "license": "BSD-3",
+        "license_cost_vnd": 0,
+        "role": "ASGI server thuần CPU phục vụ ứng dụng web"
+      },
+      {
+        "component": "Pandas",
+        "license": "BSD-3",
+        "license_cost_vnd": 0,
+        "role": "Xử lý dữ liệu bảng, đối soát CSV và phân tích phân khúc"
+      },
+      {
+        "component": "NumPy",
+        "license": "BSD-3",
+        "license_cost_vnd": 0,
+        "role": "Tính toán số học cho Rules Engine, tiền xử lý và đánh giá"
+      },
+      {
+        "component": "SciPy",
+        "license": "BSD-3",
+        "license_cost_vnd": 0,
+        "role": "Tối ưu hóa mô hình tuyến tính chuẩn tắc và kiểm định thống kê"
+      },
+      {
+        "component": "HTTPX",
+        "license": "BSD-3",
+        "license_cost_vnd": 0,
+        "role": "HTTP client chuẩn phục vụ kiểm thử tích hợp API"
+      },
+      {
+        "component": "Pytest",
+        "license": "MIT",
+        "license_cost_vnd": 0,
+        "role": "Khung kiểm thử tự động và 40 Control Fixtures"
+      },
+      {
+        "component": "SQLite",
+        "license": "Public Domain",
+        "license_cost_vnd": 0,
+        "role": "Cơ sở dữ liệu WAL-safe single-tenant và sao lưu xoay vòng"
+      },
+      {
+        "component": "Vanilla HTML/CSS/JS Frontend",
+        "license": "Open Web Standards (0 VND)",
+        "license_cost_vnd": 0,
+        "role": "Giao diện Workspace 3 tab không lệ thuộc framework độc quyền"
+      }
+    ],
+    "external_non_core_dependencies": [
+      {
+        "dependency": "Vietnam Cloud Infrastructure Hosting (Linux VM / Compute / SSD Storage / Managed Backup VN)",
+        "scope": "OUTSIDE_CORE",
+        "exit_alternative": "Di chuyển nguyên trạng sang bất kỳ Linux VM Cloud VN hoặc máy chủ vật lý on-premise nào tại Việt Nam (Viettel IDC, VNPT Cloud, FPT Cloud, CMC Cloud hoặc phòng máy nội bộ SongNhat) bằng Python >= 3.11 và gói thoát trung lập UTF-8 CSV/JSON."
+      },
+      {
+        "dependency": "Local SQLite Operational Store (when scaling or switching RDBMS)",
+        "scope": "OUTSIDE_CORE",
+        "exit_alternative": "Chuyển đổi trực tiếp từ SQLite sang PostgreSQL, MySQL/MariaDB hoặc SQL Server bằng schema.sql, schema_ddl.json và 9 tệp UTF-8 CSV kèm mã băm SHA-256 trong gói thoát (export_portable_exit_bundle / verify_bundle_with_neutral_reader)."
+      },
+      {
+        "dependency": "Source CRM / ERP Exporting Daily CSV (enquiries_snapshot.csv & outcome_events.csv)",
+        "scope": "OUTSIDE_CORE",
+        "exit_alternative": "Tích hợp lỏng qua hợp đồng 2 tệp UTF-8 CSV chuẩn; giữ nguyên CRM hiện hữu hoặc thay bằng bất kỳ CRM nội địa/quốc tế nào mà không cần sửa mã nguồn lõi, đồng thời nhập ngược được clean_enquiries.csv, merge_audit_log.csv và blocked_accounts.csv."
+      },
+      {
+        "dependency": "Custom Predictive ML Candidate Artifacts (if enabled after Gate G1)",
+        "scope": "OUTSIDE_CORE",
+        "exit_alternative": "Thay thế tức thời bằng RULES_BASELINE (POST /api/v1/shadow/fallback hoặc triển khai 4 luật tường minh từ rules_and_model_manifest.json) hoặc cấu hình hàng đợi trực tiếp trên CRM nội địa mà không bị khóa chặt nhà cung cấp."
+      },
+      {
+        "dependency": "Operational Workstations, Reverse Proxy & TLS Certificates",
+        "scope": "OUTSIDE_CORE",
+        "exit_alternative": "Thay thế tự do bằng bất kỳ reverse proxy mã nguồn mở nào (Nginx, Caddy, HAProxy) và chứng chỉ TLS X.509/ACME chuẩn; người dùng truy cập qua trình duyệt tiêu chuẩn, không cần client độc quyền."
+      }
+    ],
+    "reference": "docs/handover/portable_exit_guide.md"
+  },
+  "del_05_workload_pricing_and_overage_controls": {
+    "standard": "Part 11 & Part 12 / DEL 05 (Workload Unit Pricing, Expected vs. Max, Overage Controls & Purchaser Hours)",
+    "max_monthly_row_evaluations": 200000,
+    "expected_monthly_row_evaluations": {
+      "min": 11000,
+      "max": 35000,
+      "assumed_active_enquiries_per_month": 500,
+      "note": "Dự kiến ~11.000-35.000 lượt đánh giá/tháng cho ~500 hồ sơ hoạt động (đánh giá hằng ngày + shadow/rerun)."
+    },
+    "external_llm_token_cost_vnd": 0,
+    "require_written_approval_before_overage": true,
+    "overage_approval_owner": "Purchaser Sponsor (SongNhat)",
+    "overage_control_notice": "Mọi khối lượng vượt trần tối đa 200.000 lượt đánh giá/tháng hoặc phát sinh hạng mục ngoài định phí bắt buộc phải có phê duyệt trước bằng văn bản của Purchaser Sponsor (require written approval before overage).",
+    "priced_workload_units": {
+      "row_evaluation": {
+        "unit_id": "row_evaluation",
+        "label_vi": "Mỗi lượt đánh giá dòng (Row evaluation)",
+        "expected_monthly_volume": "11.000 - 35.000 lượt/tháng",
+        "max_included_volume": "200.000 lượt/tháng",
+        "pricing_basis": "Bao gồm trong định phí VM thuần CPU tại VN (0 VND chi phí token LLM)",
+        "overage_policy": "Bắt buộc phê duyệt bằng văn bản trước khi vượt trần 200.000 lượt/tháng"
+      },
+      "rerun": {
+        "unit_id": "rerun",
+        "label_vi": "Chạy lại lô chấm điểm (Rerun)",
+        "expected_monthly_volume": "2 - 5 lần chạy lại/tháng",
+        "max_included_volume": "Tính gộp trong trần 200.000 lượt/tháng (<= 5.000 hồ sơ/lô)",
+        "pricing_basis": "Bao gồm trong định phí VM thuần CPU",
+        "overage_policy": "Bắt buộc phê duyệt bằng văn bản nếu tổng lượt vượt trần tháng"
+      },
+      "failed_import": {
+        "unit_id": "failed_import",
+        "label_vi": "Nạp lỗi / Cách ly Quarantine (Failed import)",
+        "expected_monthly_volume": "1 - 5 đợt xử lý dòng lỗi/tháng",
+        "max_included_volume": "Cách ly Quarantine tự động trong trần lưu lượng tháng",
+        "pricing_basis": "0 VND phụ phí kỹ thuật CPU; công đối soát thuộc giờ Data Steward",
+        "overage_policy": "Bắt buộc phê duyệt bằng văn bản nếu yêu cầu dịch vụ làm sạch dữ liệu ngoài phạm vi"
+      },
+      "storage": {
+        "unit_id": "storage",
+        "label_vi": "Lưu trữ cơ sở dữ liệu & Backup 35 ngày (Storage)",
+        "expected_monthly_volume": "1 - 5 GB (CSDL SQLite WAL, audit logs, 35 bản sao lưu xoay vòng)",
+        "max_included_volume": "50 GB SSD + sao lưu xoay vòng 35 ngày tại VN",
+        "pricing_basis": "Bao gồm trong định phí hạ tầng Cloud VN (1,0-3,0tr VND/tháng)",
+        "overage_policy": "Cảnh báo tại 80% (40 GB); bắt buộc phê duyệt bằng văn bản trước khi mở rộng > 50 GB"
+      },
+      "initial_training": {
+        "unit_id": "initial_training",
+        "label_vi": "Huấn luyện mô hình ban đầu (Initial training)",
+        "expected_monthly_volume": "0 lần (Rules-Only) hoặc 1 lần duy nhất tại Gate G1 (Predictive ML Nhánh 3)",
+        "max_included_volume": "1 chu kỳ huấn luyện & kiểm định Gate G1 hoàn chỉnh",
+        "pricing_basis": "Tách dòng cố định trong gói Predictive ML (Annex E); 0 VND ở tuyến Rules-Only; 0 VND GPU/LLM",
+        "overage_policy": "Bắt buộc phê duyệt bằng văn bản nếu mở rộng phân khúc hoặc mô hình ngoài phạm vi"
+      },
+      "permitted_retraining": {
+        "unit_id": "permitted_retraining",
+        "label_vi": "Huấn luyện lại được phép (Permitted retraining)",
+        "expected_monthly_volume": "0 lần/năm (Rules) hoặc 1 - 2 lần/năm (Predictive ML sau đủ nhãn chín 60 ngày)",
+        "max_included_volume": "Tối đa 2 chu kỳ/năm theo khuyến nghị Model Reviewer & phê duyệt văn bản (auto_retrain_enabled = false)",
+        "pricing_basis": "0 VND phí bản quyền/CPU chạy nội bộ (0 VND GPU/LLM); tách đơn đặt hàng riêng có trần nếu thuê tái thẩm định",
+        "overage_policy": "Bắt buộc phê duyệt bằng văn bản của Purchaser Sponsor & Model Reviewer trước mọi lần retrain"
+      },
+      "export": {
+        "unit_id": "export",
+        "label_vi": "Xuất dữ liệu kiểm toán & Gói thoát trung lập (Export)",
+        "expected_monthly_volume": "1 - 4 lượt/tháng (audit logs, diễn tập) + 1 gói thoát đầy đủ khi bàn giao/rời hệ thống",
+        "max_included_volume": "Không giới hạn lượt xuất tự phục vụ UTF-8 CSV/JSON chuẩn",
+        "pricing_basis": "0 VND phí xuất dữ liệu & phí thoát (Part 6, DEL 04, OPS 08)",
+        "overage_policy": "Bắt buộc phê duyệt bằng văn bản nếu phát sinh đầu nối xuất định dạng độc quyền ngoài chuẩn"
+      }
+    },
+    "purchaser_hours_categories": {
+      "data_reconstruction": {
+        "category_id": "data_reconstruction",
+        "label_vi": "Tái tạo dữ liệu (Data reconstruction)",
+        "owners": [
+          "Data Steward",
+          "Sales Owner"
+        ],
+        "rules_only_hours": 12,
+        "predictive_ml_hours": 24,
+        "expanded_reserve_hours": "24 - 36 giờ",
+        "rules_only_track": "12 giờ ban đầu (trong tổng 40h Annex E)",
+        "predictive_ml_track": "24 giờ ban đầu (trong tổng 80h Annex E; dự phòng 24-36h trong del_01_go_addendum.md)"
+      },
+      "outcome_audit": {
+        "category_id": "outcome_audit",
+        "label_vi": "Kiểm toán kết quả (Outcome audit)",
+        "owners": [
+          "Sales Owner",
+          "Model Reviewer",
+          "Privacy & Security Owners"
+        ],
+        "rules_only_hours": 8,
+        "predictive_ml_hours": 18,
+        "expanded_reserve_hours": "24 - 36 giờ",
+        "rules_only_track": "8 giờ ban đầu (trong tổng 40h Annex E)",
+        "predictive_ml_track": "18 giờ ban đầu (trong tổng 80h Annex E; dự phòng 24-36h)"
+      },
+      "labeling": {
+        "category_id": "labeling",
+        "label_vi": "Gán nhãn & Đối soát Rubric (Labeling)",
+        "owners": [
+          "Data Steward",
+          "Sales Owner"
+        ],
+        "rules_only_hours": 6,
+        "predictive_ml_hours": 20,
+        "expanded_reserve_hours": "24 - 36 giờ",
+        "rules_only_track": "6 giờ ban đầu (trong tổng 40h Annex E)",
+        "predictive_ml_track": "20 giờ ban đầu (trong tổng 80h Annex E; dự phòng 24-36h)"
+      },
+      "training": {
+        "category_id": "training",
+        "label_vi": "Đào tạo người dùng (Training)",
+        "owners": [
+          "Sales Owner",
+          "Administrator",
+          "Privacy & Security Owners"
+        ],
+        "rules_only_hours": 14,
+        "predictive_ml_hours": 18,
+        "expanded_reserve_hours": "28 - 42 giờ",
+        "rules_only_track": "14 giờ ban đầu (trong tổng 40h Annex E)",
+        "predictive_ml_track": "18 giờ ban đầu (trong tổng 80h Annex E; dự phòng 28-42h)"
+      },
+      "monthly_review": {
+        "category_id": "monthly_review",
+        "label_vi": "Rà soát hằng tháng (Monthly review)",
+        "owners": [
+          "Data Steward",
+          "Sales Owner",
+          "Model Reviewer",
+          "Privacy & Security Owners",
+          "Purchaser Sponsor"
+        ],
+        "rules_only_hours_per_month": 4,
+        "predictive_ml_hours_per_month": 8,
+        "expanded_reserve_hours_per_month": "4 - 12 giờ / tháng",
+        "rules_only_track": "4 giờ/tháng (144h / 36 tháng = 21,6tr VND theo Annex E)",
+        "predictive_ml_track": "8 giờ/tháng (288h / 36 tháng = 43,2tr VND theo Annex E)"
+      }
+    },
+    "purchaser_hours_totals": {
+      "rules_only_annex_e": "40h ban đầu (12+8+6+14) + 4h/tháng = 184h / 3 năm",
+      "predictive_ml_annex_e": "80h ban đầu (24+18+20+18) + 8h/tháng = 368h / 3 năm",
+      "expanded_12w_reserve_del01": "100-150h trong 12 tuần triển khai + 4-12h/tháng"
+    },
+    "reference": "docs/handover/del05_del06_tco_sla_and_deletion_checklist.md"
   },
   "sec_04_providers_and_subprocessors": {
     "standard": "SEC 04 (Part 7 — Providers, Locations and Subprocessors)",
@@ -212,7 +566,7 @@
   },
   "sec_05_exclusionary_proxy_review": {
     "review_standard": "SEC 05 (RFP Page 9 — Exclusionary Proxy & Feature Segment Review)",
-    "generated_at": "2026-12-06T16:08:07+07:00",
+    "generated_at": "2026-12-06T17:02:05+07:00",
     "data_origin": "SYNTHETIC",
     "source_type": "sqlite:clean_enquiries",
     "source_path": "D:\\UTH-Tai Lieu HKDN\\predictive-lead-prioritization\\data\\songnhat.db",
@@ -806,8 +1160,9 @@
     "reference": "docs/handover/operations_runbook.md"
   },
   "part_9_annex_d_manual_triage_and_emergency_continuity": {
-    "standard": "Part 9 & Annex D (Manual Triage Fallback & Emergency Service Continuity)",
+    "standard": "Part 9 & Annex D (Manual Triage Fallback, Emergency Continuity & End-to-End Disruption Reporting)",
     "ai_is_non_blocking_decision_support": true,
+    "end_to_end_provider_disruption_reporting_required": true,
     "trigger_conditions": [
       "SYSTEM_OUTAGE_OR_UNREACHABLE",
       "INCIDENT_HOLD_4H_SEC_08",
@@ -816,6 +1171,11 @@
     ],
     "manual_triage_procedure": "Chuyển ngay sang phân loại thủ công (manual triage) trực tiếp trên CRM/ERP nguồn và các kênh tiếp nhận gốc, không chờ hệ thống AI-02 khôi phục; vẫn bắt buộc tự kiểm tra quyền liên hệ gốc trên CRM trước mọi thao tác liên hệ khách hàng.",
     "emergency_service_continuity": "Xử lý ngay mọi yêu cầu dịch vụ/khẩn cấp (Tier-0 / urgent replacement / sát hạn hợp đồng) theo đúng SLA hiện hữu của SongNhat mà không bị chặn hay lệ thuộc vào hệ thống AI-02.",
+    "end_to_end_provider_disruption_reporting_procedure": "Ghi nhận và báo cáo gián đoạn nhà cung cấp đầu-cuối (Report end-to-end provider disruption) từ hạ tầng/Cloud/mạng tới tầng ứng dụng (mốc bắt đầu, phạm vi ảnh hưởng, mốc khôi phục, nguyên nhân gốc), gửi tới Purchaser Sponsor và Privacy & Security Owners, song song duy trì liên tục quy trình phân loại thủ công và dịch vụ khẩn cấp.",
+    "disruption_report_recipients": [
+      "Purchaser Sponsor (SongNhat)",
+      "Privacy & Security Owners (SongNhat)"
+    ],
     "post_recovery_reconciliation_required": true,
     "references": [
       "docs/handover/operations_runbook.md",
@@ -823,7 +1183,7 @@
     ]
   },
   "annex_f_deployment_decision": {
-    "standard": "Annex F — Deployment Decision Record (SEC 01, OPS 03, SEC 07, OPS 06)",
+    "standard": "Annex F — Deployment Decision Record (SEC 01, OPS 03, SEC 07, OPS 06, Annex C)",
     "current_permitted_serving_mode": "RULES_BASELINE",
     "predictive_ml_deployment_status": "LOCKED_PENDING_REAL_DATA_AND_GATES",
     "rbac_and_pagination_verification_scope": {
@@ -917,10 +1277,82 @@
         "SONGNAT_DATA_CONTROLLER"
       ]
     },
+    "sec_07_rights_handling_and_trained_model_impact": {
+      "rights_handling_workflow": {
+        "steps": [
+          "1. SongNhat (Data Controller) tiếp nhận và xác thực yêu cầu rút lại đồng ý / phản đối / hạn chế / xóa từ chủ thể dữ liệu.",
+          "2. Ghi vết bắt buộc vào bảng blocked_accounts và deletion_withdrawal_logs kèm security_audit_logs (UTC+7).",
+          "3. Chặn hiển thị và chấm điểm lập tức trên hàng đợi phục vụ (queue_service.py), xóa bản ghi trên bảng vận hành (raw_enquiries, clean_enquiries) và thu hồi bản xuất thô liên quan theo Annex C.",
+          "4. Bắt buộc chạy lại (replay) toàn bộ blocked_accounts & deletion_withdrawal_logs trước khi mở khóa API phục vụ (HTTP 503) trong mọi lần khôi phục sao lưu (OPS 07)."
+        ],
+        "tables_enforced": [
+          "blocked_accounts",
+          "deletion_withdrawal_logs",
+          "security_audit_logs",
+          "recovery_audit_logs"
+        ],
+        "restore_replay_function": "src/ops/backup_restore.py::restore_backup_with_restriction_replay"
+      },
+      "trained_model_impact_controls": {
+        "no_pii_in_model_weights": true,
+        "immediate_serving_suppression": true,
+        "no_auto_retrain": true,
+        "governed_manual_retrain_or_fallback_rules_baseline": true,
+        "no_perfect_machine_unlearning_disclosure": "SEC 07: Việc khôi phục chỉ tái áp dụng trạng thái chặn (blocked_accounts) và xóa/rút đồng ý (deletion_withdrawal_logs) trên cơ sở dữ liệu vận hành; hệ thống KHÔNG cam kết xóa tuyệt đối dữ liệu khỏi artifact mô hình đã huấn luyện (no perfect machine unlearning).",
+        "governance_decision_owners": [
+          "MODEL_REVIEWER",
+          "ADMINISTRATOR",
+          "SONGNAT_DATA_CONTROLLER"
+        ]
+      },
+      "artifact_correction_decision_matrix": {
+        "IMMEDIATE_SERVING_SUPPRESSION": {
+          "level": 1,
+          "decision_code": "IMMEDIATE_SERVING_SUPPRESSION",
+          "annex_c_action": "Immediate Serving Suppression",
+          "trigger_criteria": "Yêu cầu xóa/rút đồng ý hoặc hạn chế đơn lẻ tác động < 5% mẫu huấn luyện của phân khúc và vẫn duy trì độ phủ nhãn >= 90%.",
+          "required_action": "Ghi blocked_accounts & deletion_withdrawal_logs, xóa trên raw_enquiries/clean_enquiries, chặn lập tức ở tầng phục vụ/chấm điểm và replay bắt buộc khi khôi phục backup 35 ngày.",
+          "auto_retrain_enabled": false,
+          "decision_owners": [
+            "SUPERVISOR",
+            "DATA_STEWARD",
+            "ADMINISTRATOR"
+          ]
+        },
+        "RESTRICT_ARTIFACT_SEGMENT": {
+          "level": 2,
+          "decision_code": "RESTRICT_ARTIFACT_SEGMENT",
+          "annex_c_action": "Restricting an Artifact",
+          "trigger_criteria": "Lệnh xóa/hiệu chỉnh tập trung vào một phân khúc cụ thể hoặc làm giảm độ phủ nhãn/đặc trưng của phân khúc xuống < 90%.",
+          "required_action": "Hạn chế sử dụng tạo tác mô hình (Restricting an Artifact) — khóa phân khúc chịu ảnh hưởng quay về phục vụ bằng RULES_BASELINE cho đến khi dữ liệu sạch đạt chuẩn và được Model Reviewer duyệt lại.",
+          "auto_retrain_enabled": false,
+          "decision_owners": [
+            "MODEL_REVIEWER",
+            "DATA_STEWARD",
+            "ADMINISTRATOR"
+          ]
+        },
+        "GOVERNED_MANUAL_RETRAIN_OR_RETIRE_MODEL": {
+          "level": 3,
+          "decision_code": "GOVERNED_MANUAL_RETRAIN_OR_RETIRE_MODEL",
+          "annex_c_action": "Governed Manual Retraining or Retiring a Model",
+          "trigger_criteria": "Khối lượng xóa/hiệu chỉnh vượt ngưỡng trọng yếu >= 5% tập huấn luyện, làm suy giảm chất lượng dưới ngưỡng Gate G1, hoặc có chỉ thị pháp lý bằng văn bản từ Data Controller.",
+          "required_action": "Khóa ngay về FALLBACK_RULES_BASELINE (POST /api/v1/shadow/fallback) và tiến hành: (a) Huấn luyện lại thủ công có duyệt (Governed Manual Retraining) trên tập dữ liệu sạch kèm tái duyệt đầy đủ Gate G1, HOẶC (b) Thu hồi/loại bỏ mô hình (Retiring a Model). Tuyệt đối giữ auto_retrain_enabled = false.",
+          "auto_retrain_enabled": false,
+          "decision_owners": [
+            "MODEL_REVIEWER",
+            "ADMINISTRATOR",
+            "SONGNAT_DATA_CONTROLLER"
+          ]
+        }
+      },
+      "reference": "docs/handover/del05_del06_tco_sla_and_deletion_checklist.md"
+    },
     "references": [
       "docs/governance/pilot_evidence_and_gate_g3_g4_dossier.md",
       "docs/governance/vietnam_compliance_and_subprocessor_dossier.md",
-      "docs/governance/rfp_requirement_compliance_matrix.md"
+      "docs/governance/rfp_requirement_compliance_matrix.md",
+      "docs/handover/del05_del06_tco_sla_and_deletion_checklist.md"
     ]
   },
   "security_and_ops_controls_checklist": [

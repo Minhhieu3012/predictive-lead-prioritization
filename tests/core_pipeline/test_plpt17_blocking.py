@@ -221,3 +221,45 @@ def test_missing_or_invalid_extraction_time_holds_stale_data(tmp_path, monkeypat
     assert data["data"] == []
 
 
+def test_emergency_block_limitation_notice_api_and_ui(tmp_path, monkeypatch):
+    """USR 07 / OPS 05: Xác nhận API block trả limitation_notice và UI #block-panel hiển thị đủ 2 giới hạn."""
+    db_path = tmp_path / "test_usr07_notice.db"
+    fresh_ext = (datetime.now(VN_TZ) - timedelta(hours=1)).replace(microsecond=0).isoformat()
+    _create_test_db(db_path, fresh_ext)
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+
+    client = TestClient(app)
+
+    for endpoint, enq_id in (
+        ("/api/v1/workspace/block", "SN-0001"),
+        ("/api/block", "SN-0002"),
+    ):
+        res = client.post(
+            endpoint,
+            json={"enquiry_id": enq_id, "reason": "USR 07 limitation notice check"},
+            headers=_auth_headers(client, "SUPERVISOR"),
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        for key in ("blocked", "status", "enquiry_id", "account_key", "reason", "blocked_at", "limitation_notice"):
+            assert key in body
+        assert body["blocked"] is True
+        notice = body["limitation_notice"]
+        assert "USR 07" in notice and "OPS 05" in notice
+        assert "CRM nguồn" in notice and "CSV" in notice and "thông báo cục bộ" in notice
+        assert "active view" in notice and "xem/sao chép" in notice and "không thể thu hồi chắc chắn" in notice
+
+    ui_res = client.get("/")
+    assert ui_res.status_code == 200
+    html = ui_res.text
+    panel_start = html.index('id="block-panel"')
+    form_end = html.index('id="btn-submit-block"', panel_start)
+    action_msg_pos = html.index('id="action-msg"', panel_start)
+    block_notice_section = html[form_end:action_msg_pos]
+    assert 'class="factor-ts"' in block_notice_section
+    assert "USR 07" in block_notice_section and "OPS 05" in block_notice_section
+    assert "CRM nguồn" in block_notice_section and "CSV" in block_notice_section and "thông báo cục bộ" in block_notice_section
+    assert "active view" in block_notice_section and "xem/sao chép" in block_notice_section and "không thể thu hồi chắc chắn" in block_notice_section
+
+
+

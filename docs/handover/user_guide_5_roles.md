@@ -15,8 +15,14 @@ Hệ thống áp dụng xác thực phiên HMAC-SHA256 (`POST /auth/login`), gi�
 - **Phạm vi dữ liệu:** Chỉ xem và thao tác trong `team_id` / `assigned_accounts` được gán.
 - **Thao tác chính:**
   - Theo dõi cảnh báo hồ sơ quá hạn `2 ngày làm việc`, thống kê ghi đè (`override`).
-  - Thực hiện chặn khẩn cấp hồ sơ/tài khoản (`POST /api/v1/workspace/block`) và kích hoạt khóa sự cố (`POST /api/v1/admin/incident-hold`).
+  - Thực hiện **Chặn khẩn cấp** hồ sơ/tài khoản (`POST /api/v1/workspace/block` / `POST /api/block`, có trả kèm trường `limitation_notice`) và kích hoạt khóa sự cố (`POST /api/v1/admin/incident-hold`).
 - **Giới hạn:** Không được sửa ngược `t0_time`, không được quản lý tài khoản hay chạy backup/restore.
+
+> **Lưu ý giới hạn vận hành Chặn khẩn cấp (`USR 07` / `OPS 05` — RFP Trang 7 & Trang 22):**
+> 1. **Thay đổi quyền liên hệ trên CRM nguồn:** Thay đổi quyền liên hệ trên CRM nguồn chưa được hệ thống biết trước khi nạp CSV hằng ngày hoặc có thông báo cục bộ (*Source CRM changes are unknown until import or local notification*). Nhân viên vẫn phải xác minh quyền liên hệ hợp pháp từ nguồn chuẩn trước khi hành động và báo ngay `SUPERVISOR`/`ADMINISTRATOR` thực hiện chặn cục bộ khi có yêu cầu khẩn cấp.
+> 2. **Dữ liệu đang mở hoặc đã xem/sao chép trước lúc chặn:** Thao tác chặn khẩn cấp loại hồ sơ/tài khoản ngay lập tức khỏi các lượt phục vụ hàng đợi tiếp theo, nhưng dữ liệu đang mở trên màn hình (*active view*) hoặc đã được nhân viên xem/sao chép trước lúc chặn không thể thu hồi chắc chắn (*Previously seen or copied data / active view limits cannot be recalled reliably*).
+>
+> *Đồng bộ với quy trình vận hành tại [operations_runbook.md](./operations_runbook.md) và Ma trận Tuân thủ RFP tại [rfp_requirement_compliance_matrix.md](../governance/rfp_requirement_compliance_matrix.md).*
 
 ## 3. `DATA_STEWARD` (Quản trị Dữ liệu)
 - **Phạm vi dữ liệu:** Toàn cục cho tác vụ nạp và làm sạch dữ liệu.

@@ -365,6 +365,11 @@ def block_lead_or_account(
             "account_key": account_key,
             "reason": reason,
             "blocked_at": blocked_at,
+            "limitation_notice": (
+                "Lưu ý giới hạn (USR 07 / OPS 05): Thay đổi quyền liên hệ trên CRM nguồn chưa được hệ thống biết "
+                "trước khi nạp CSV hằng ngày hoặc có thông báo cục bộ; dữ liệu đang mở trên màn hình (active view) "
+                "hoặc đã được xem/sao chép trước thời điểm chặn không thể thu hồi chắc chắn."
+            ),
         }
     except sqlite3.Error as error:
         raise HTTPException(status_code=500, detail=f"Database error: {error}")

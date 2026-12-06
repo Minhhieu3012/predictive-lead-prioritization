@@ -29,7 +29,22 @@
 
 ---
 
-## 3. Quy trình Khôi phục & Giới hạn SEC 07 (`OPS 07`)
+## 3. Chặn khẩn cấp & Kiểm soát hạn chế (`USR 07` / `OPS 05`)
+
+- **Chặn khẩn cấp tại chỗ (*Local Emergency Block*):** `SUPERVISOR` (trong phạm vi `team_id`/`assigned_accounts` được gán) hoặc `ADMINISTRATOR` gọi `POST /api/v1/workspace/block` (hoặc `POST /api/block`). Giao dịch được commit ngay vào bảng `blocked_accounts` trước khi trả phản hồi (kèm trường `limitation_notice`) và loại hồ sơ/tài khoản lập tức khỏi các lượt truy vấn hàng đợi tiếp theo.
+- **Các cơ chế khóa kiểm soát khác (`OPS 05`):**
+  - Tự động khóa ghi (`HOLD_STALE_DATA`, HTTP `423`) khi dữ liệu nguồn cũ hơn `24 giờ` hoặc đang bật khóa sự cố.
+  - Tự động khóa API (`HOLD_RESTORE_IN_PROGRESS`, HTTP `503`) trong quá trình khôi phục bản sao lưu và replay danh sách chặn/xóa.
+
+> **Lưu ý giới hạn vận hành Chặn khẩn cấp (`USR 07` / `OPS 05` — RFP Trang 7 & Trang 22):**
+> 1. **Thay đổi quyền liên hệ trên CRM nguồn:** Thay đổi quyền liên hệ trên CRM nguồn chưa được hệ thống biết trước khi nạp CSV hằng ngày hoặc có thông báo cục bộ (*Source CRM changes are unknown until import or local notification*). Khi nhận thông báo thay đổi ngoài chu kỳ nạp CSV hằng ngày, đội vận hành phải kích hoạt chặn khẩn cấp cục bộ ngay và cập nhật đồng bộ trên CRM nguồn để kỳ nạp kế tiếp nhất quán.
+> 2. **Dữ liệu đang mở hoặc đã xem/sao chép trước lúc chặn:** Dữ liệu đang mở trên màn hình (*active view*) hoặc đã được nhân viên xem/sao chép trước lúc chặn không thể thu hồi chắc chắn (*Previously seen or copied data / active view limits cannot be recalled reliably*). Sau khi chặn khẩn cấp, `SUPERVISOR` cần thông báo trực tiếp cho nhân sự phụ trách dừng liên hệ nếu hồ sơ có thể đã được mở xem trước thời điểm chặn.
+>
+> *Thuật ngữ và phạm vi giới hạn này đồng bộ với [user_guide_5_roles.md](./user_guide_5_roles.md) và [rfp_requirement_compliance_matrix.md](../governance/rfp_requirement_compliance_matrix.md).*
+
+---
+
+## 4. Quy trình Khôi phục & Giới hạn SEC 07 (`OPS 07`)
 
 - Khi khôi phục (`restore_backup_with_restriction_replay()` hoặc `POST /api/v1/ops/recovery-drill`), hệ thống tự động khóa API (`HOLD_RESTORE_IN_PROGRESS` / HTTP `503`), kiểm tra SHA-256, chạy lại toàn bộ `blocked_accounts` & `deletion_withdrawal_logs`, ghi `recovery_audit_logs`, rồi mới mở lại quyền truy cập.
 - **Giới hạn bắt buộc (`SEC 07`):** Hệ thống không cam kết xóa tuyệt đối dữ liệu khỏi artifact mô hình đã huấn luyện (*no perfect machine unlearning*). Khi có yêu cầu xóa dữ liệu chủ thể, phải đồng bộ xóa trên bảng vận hành và đánh giá thu hồi artifact ML nếu cần.

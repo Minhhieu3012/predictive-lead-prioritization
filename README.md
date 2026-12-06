@@ -41,8 +41,9 @@ predictive-lead-prioritization/
 ├── scripts/
 │   ├── dev/                            # [SYNTHETIC_ONLY] Chỉ sinh dữ liệu giả lập kiểm thử, KHÔNG dùng cho dữ liệu thật
 │   │   └── generate_synthetic_data.py  # [SYNTHETIC_ONLY] Sinh dữ liệu mẫu chuẩn 22 cột / 14 cột
-│   └── audit/                          # Script kiểm toán dữ liệu & đánh giá cổng Gate G0/G1
+│   └── audit/                          # Kiểm toán dữ liệu, đánh giá Gate G1 & tạo dossier Gate G3/G4
 │       ├── us_03_check.py              # Kiểm toán schema, độ chín 60 ngày, chống rò rỉ & quarantine
+│       ├── generate_gate_g3_dossier.py # PLPT-79: Tạo dossier bằng chứng tổng hợp Gate G3/G4
 │       ├── run_control_fixtures.py     # Chạy 40 Control Fixtures -> artifacts/gate_g1/control_fixtures_report.json
 │       └── run_gate_g1_eval.py         # Đánh giá Temporal Benchmark, Paired Bootstrap & Gate G1
 ├── src/

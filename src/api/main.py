@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from src.rules.rules_engine import RULES_LABEL, _parse_datetime, build_queue
 from src.queue_allocation import (
@@ -72,6 +72,8 @@ from src.security.incident_hold import (
     get_active_incident_hold,
     record_purchaser_notification,
     release_emergency_hold,
+    export_audit_logs,
+    run_four_hour_incident_drill,
 )
 from src.security.rbac import (
     VALID_ROLES,
@@ -82,7 +84,6 @@ from src.security.rbac import (
 from src.pilot.pilot_tracker import log_pilot_effort_session, summarize_pilot_20bd
 from src.api.monitoring import router as monitoring_router
 from src.api.ops_routes import router as ops_router
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -131,6 +132,58 @@ async def audit_denied_requests(request: Request, call_next):
             detail=f"{request.method} direct/API access denied",
         )
     return response
+
+
+@app.middleware("http")
+async def enforce_incident_api_freeze(request: Request, call_next):
+    path = request.url.path
+    if not (path.startswith("/api/") or path.startswith("/admin/")):
+        return await call_next(request)
+
+    permitted_during_hold = {
+        "/api/health",
+        "/api/queue",
+        "/api/v1/workspace/queue",
+        "/api/v1/admin/incident-hold",
+        "/admin/incident-hold",
+        "/api/v1/admin/incident-drill",
+        "/api/v1/admin/incident-response-drill",
+        "/api/v1/admin/audit-logs/export",
+        "/api/v1/admin/audit-export",
+        "/api/v1/admin/audit/export",
+        "/admin/audit-export",
+        "/api/v1/admin/security-readiness",
+        "/admin/security-readiness",
+        "/auth/login",
+        "/api/v1/auth/login",
+        "/auth/logout",
+        "/api/v1/auth/logout",
+        "/api/block",
+        "/api/v1/workspace/block",
+        "/admin/accounts",
+        "/api/v1/admin/accounts",
+    }
+    if path in permitted_during_hold:
+        return await call_next(request)
+
+    active_hold = get_active_incident_hold(get_db_path())
+    if active_hold is not None:
+        record_security_audit_log(
+            get_db_path(),
+            event_type="INCIDENT_API_FREEZE_BLOCK",
+            endpoint=path,
+            status_code=409,
+            detail=f"incident_id={active_hold['incident_id']}",
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "INCIDENT_API_FREEZE",
+                "incident_id": active_hold["incident_id"],
+                "message": "API serving and operational exports are frozen during incident response.",
+            },
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -425,7 +478,7 @@ def block_lead_or_account(
                     reason = existing[2] or reason
                     blocked_at = existing[3] or now_iso
 
-        return {
+        result = {
             "blocked": True,
             "status": "blocked",
             "enquiry_id": enquiry_id,
@@ -433,6 +486,16 @@ def block_lead_or_account(
             "reason": reason,
             "blocked_at": blocked_at,
         }
+        record_security_audit_log(
+            db_path,
+            event_type="LOCAL_EMERGENCY_BLOCK",
+            user_id=created_by,
+            role=_auth.role if _auth else None,
+            endpoint="/api/v1/workspace/block",
+            status_code=200,
+            detail=json.dumps(result, ensure_ascii=False),
+        )
+        return result
     except sqlite3.Error as error:
         raise HTTPException(status_code=500, detail=f"Database error: {error}")
 
@@ -598,6 +661,31 @@ def get_workspace_queue(
         payload["fallback_reason"] = getattr(route, "fallback_reason", None)
         payload["fallback_triggered"] = fb_triggered
 
+        active_hold = get_active_incident_hold(db_path)
+        if active_hold is not None:
+            payload.update(
+                {
+                    "status": STALE_STATUS,
+                    "locked": True,
+                    "warning": (
+                        f"Hàng đợi đang bị khóa khẩn cấp "
+                        f"(SEC 08 incident_id={active_hold['incident_id']}): {active_hold['reason']}"
+                    ),
+                    "total": 0,
+                    "items": [],
+                    "incident_id": active_hold["incident_id"],
+                }
+            )
+            record_security_audit_log(
+                db_path,
+                event_type="INCIDENT_QUEUE_LOCKED",
+                user_id=_auth.user_id if _auth else None,
+                role=_auth.role if _auth else None,
+                endpoint="/api/v1/workspace/queue",
+                status_code=200,
+                detail=f"incident_id={active_hold['incident_id']}",
+            )
+
         return payload
     except FileNotFoundError as error:
         raise HTTPException(status_code=503, detail=str(error))
@@ -644,7 +732,17 @@ def post_workspace_override(
             auth=auth,
         )
         user_id = auth.user_id if auth is not None else "PO_OPERATOR"
-        return record_workspace_override(payload, user_id=user_id)
+        result = record_workspace_override(payload, user_id=user_id)
+        record_security_audit_log(
+            get_db_path(),
+            event_type="STAFF_OVERRIDE",
+            user_id=user_id,
+            role=auth.role if auth else None,
+            endpoint="/api/v1/workspace/override",
+            status_code=200,
+            detail=json.dumps(result, ensure_ascii=False),
+        )
+        return result
     except WorkspaceActionError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail)
     except ValueError as error:
@@ -806,6 +904,74 @@ def post_admin_incident_hold(
         detail=str(res),
     )
     return res
+
+
+@app.post("/api/v1/admin/incident-drill")
+@app.post("/api/v1/admin/incident-response-drill")
+def run_admin_incident_drill(
+    auth: AuthContext | None = Depends(
+        require_roles({"ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    if auth is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    db_path = get_db_path()
+    result = run_four_hour_incident_drill(db_path, triggered_by=auth.user_id)
+    record_security_audit_log(
+        db_path,
+        event_type="INCIDENT_RESPONSE_DRILL",
+        user_id=auth.user_id,
+        role=auth.role,
+        endpoint="/api/v1/admin/incident-drill",
+        status_code=200,
+        detail=json.dumps(result, ensure_ascii=False),
+    )
+    return result
+
+
+@app.get("/api/v1/admin/audit-export")
+@app.get("/api/v1/admin/audit/export")
+@app.get("/api/v1/admin/audit-logs/export")
+@app.get("/admin/audit-export")
+def export_admin_audit_log(
+    export_format: str = Query(default="json", alias="format"),
+    auth: AuthContext | None = Depends(
+        require_roles({"ADMINISTRATOR", "MODEL_REVIEWER"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> StreamingResponse:
+    if auth is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    export_format = export_format.strip().lower()
+    db_path = get_db_path()
+    try:
+        data, manifest = export_audit_logs(db_path, export_format=export_format)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_security_audit_log(
+        db_path,
+        event_type="AUDIT_LOG_EXPORT",
+        user_id=auth.user_id,
+        role=auth.role,
+        endpoint="/api/v1/admin/audit-logs/export",
+        status_code=200,
+        detail=f"format={export_format};sha256={manifest['payload_sha256']}",
+    )
+    media_type = "text/csv" if export_format == "csv" else "application/json"
+    filename = f"songnhat_security_audit.{export_format}"
+    return StreamingResponse(
+        iter([data]),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Audit-Payload-SHA256": manifest["payload_sha256"],
+            "X-Export-SHA256": manifest["export_sha256"],
+        },
+    )
 
 
 @app.get("/admin/security-readiness")
@@ -977,7 +1143,7 @@ def post_shadow_fallback(
     )
     record_security_audit_log(
         get_db_path(),
-        event_type="SHADOW_FALLBACK_TRIGGERED",
+        event_type="MODEL_FALLBACK_SWITCH",
         user_id=auth.user_id if auth else None,
         role=auth.role if auth else None,
         endpoint="/shadow/fallback",

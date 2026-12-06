@@ -146,6 +146,17 @@ def log_batch_run(
                 f"INSERT INTO batch_run_logs ({col_list}) VALUES ({placeholders})",
                 tuple(col_values[c] for c in insert_cols),
             )
+    if status in {"FAILED", "FAILED_PARTIAL"}:
+        from src.security.auth import record_security_audit_log
+
+        record_security_audit_log(
+            db_path,
+            event_type="BATCH_FAILURE",
+            endpoint="/internal/shadow-scoring",
+            status_code=500,
+            detail=f"status={status}; batch_id={batch_id}; error={error_message}",
+            now=datetime.fromisoformat(now_iso),
+        )
 
 def get_latest_batch_run(db_path: str | Path, batch_type: str = "DAILY_SHADOW_REFRESH") -> dict[str, Any] | None:
     p = Path(db_path)
@@ -323,18 +334,15 @@ def run_shadow_batch(
     except Exception as exc:
         duration = time.perf_counter() - start_time
         if persist_logs:
-            try:
-                log_batch_run(
-                    db_path,
-                    batch_id=bid,
-                    status="FAILED_PARTIAL",
-                    records_processed=0,
-                    duration_seconds=duration,
-                    model_version=model_version,
-                    error_message=str(exc),
-                )
-            except Exception:
-                pass
+            log_batch_run(
+                db_path,
+                batch_id=bid,
+                status="FAILED_PARTIAL",
+                records_processed=0,
+                duration_seconds=duration,
+                model_version=model_version,
+                error_message=str(exc),
+            )
         raise
 
 
@@ -548,6 +556,18 @@ def run_shadow_batch_with_audit(
                 ),
             )
             conn.commit()
+
+    if status in {"FAILED", "FAILED_PARTIAL"}:
+        from src.security.auth import record_security_audit_log
+
+        record_security_audit_log(
+            db_path,
+            event_type="BATCH_FAILURE",
+            endpoint="/internal/shadow-scoring",
+            status_code=500,
+            detail=f"status={status}; model_version={model_version}; error={err_detail}",
+            now=datetime.fromisoformat(finished_iso),
+        )
 
     return {
         "status": status,

@@ -597,12 +597,16 @@ def test_mod06_explanations_versions_cutoff_and_4b_contact_guards(tmp_path: Path
     )
     assert ok_ov_reorder.status_code == 200
 
-    # 5) 4b & 5a/5b & 3b trên Frontend HTML/JS
+    # 5) 4b & 5a/5b & 3b & USR 01 unscored badge trên Frontend HTML/JS và API
+    q_meta = client.get("/api/v1/workspace/queue?view=active", headers=sales_hdr).json()
+    assert isinstance(q_meta.get("unscored_count"), int) and q_meta["unscored_count"] >= 0
+    assert isinstance(q_meta.get("quarantine_count"), int) and q_meta["quarantine_count"] >= 0
     html = client.get("/").text
     js = client.get("/app.js").text
     assert "Thứ hạng ưu tiên không cấp quyền liên hệ — nhân viên phải tự kiểm tra quyền liên hệ gốc (authoritative contact permission) trên CRM trước khi liên hệ." in html
     assert "btn-prev-page" in html and "btn-next-page" in html and "pagination-info" in html
-    assert "permitted_value" in js and "rule_version" in js and "source_cutoff" in js
+    assert 'id="unscored-count"' in html and 'id="quarantine-count"' in html
+    assert "permitted_value" in js and "rule_version" in js and "source_cutoff" in js and "unscored-count" in js
     assert "currentPage" in js and "pageLimit" in js and 'page: "1"' not in js
 
 

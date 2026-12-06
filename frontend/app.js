@@ -364,6 +364,10 @@ async function loadQueue() {
     document.getElementById("capacity-k").textContent = data.capacity_k ?? 25;
     document.getElementById("explore-count").textContent = data.exploration_slots_allocated ?? 0;
     document.getElementById("overdue-count").textContent = data.overdue_2bd_count ?? 0;
+    const unscoredCountEl = document.getElementById("unscored-count");
+    if (unscoredCountEl && data.view !== "quarantine") {
+      unscoredCountEl.textContent = data.unscored_count ?? 0;
+    }
     document.getElementById("quarantine-count").textContent = data.quarantine_count ?? 0;
     const ageHours = data.snapshot_age_hours;
     document.getElementById("age-hours").textContent =

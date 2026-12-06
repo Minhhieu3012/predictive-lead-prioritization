@@ -870,6 +870,7 @@ def build_workspace_queue_payload(
             "capacity_exceeded_by": 0,
             "overdue_2bd_count": 0,
             "is_overloaded": False,
+            "unscored_count": 0,
             "quarantine_count": scoped_q_count,
             "steward_review_count": steward_count,
             "total": q_total,
@@ -981,16 +982,17 @@ def build_workspace_queue_payload(
     if not is_stale and capacity_exceeded_by > 0:
         status = "CAPACITY_EXCEEDED"
 
-    if view == "unscored":
-        unscored_entries = list(unscored_only)
-        for entry in active_candidates:
-            enq_id = str(entry.get("enquiry_id") or "").strip()
-            if enq_id in allocated_ids:
-                continue
-            raw_row = enq_by_id.get(enq_id, {})
-            if str(raw_row.get("spec_completeness") or "").strip() == "Minimal":
-                unscored_entries.append(entry)
+    unscored_entries = list(unscored_only)
+    for entry in active_candidates:
+        enq_id = str(entry.get("enquiry_id") or "").strip()
+        if enq_id in allocated_ids:
+            continue
+        raw_row = enq_by_id.get(enq_id, {})
+        if str(raw_row.get("spec_completeness") or "").strip() == "Minimal":
+            unscored_entries.append(entry)
+    unscored_count = len(unscored_entries)
 
+    if view == "unscored":
         unscored_items = [
             _format_workspace_item(
                 entry,
@@ -1031,6 +1033,7 @@ def build_workspace_queue_payload(
             "capacity_exceeded_by": capacity_exceeded_by,
             "overdue_2bd_count": overdue_2bd_count,
             "is_overloaded": is_overloaded,
+            "unscored_count": unscored_count,
             "quarantine_count": quarantine_count,
             "steward_review_count": steward_count,
             "total": unsc_total,
@@ -1101,6 +1104,7 @@ def build_workspace_queue_payload(
         "capacity_exceeded_by": capacity_exceeded_by,
         "overdue_2bd_count": overdue_2bd_count,
         "is_overloaded": is_overloaded,
+        "unscored_count": unscored_count,
         "quarantine_count": quarantine_count,
         "steward_review_count": steward_count,
         "total": active_total,

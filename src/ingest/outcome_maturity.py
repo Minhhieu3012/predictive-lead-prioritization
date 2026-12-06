@@ -19,12 +19,17 @@ def evaluate_60d_outcome_label(
     evidence_checklist_passed: bool,
     observer_coverage: str = "FULL",
     crm_stage: str | None = None,
+    workflow_state: str | None = None,
 ) -> dict[str, Any]:
     """
-    Đánh giá nhãn mục tiêu 60 ngày dương lịch theo đúng Rubric 3 điều kiện (us_02 & CF-14..CF-17):
-    - Chỉ gán POSITIVE khi đủ cả 3 tiêu chí + evidence_checklist_passed=True trong <= 60 ngày.
+    Đánh giá nhãn mục tiêu 60 ngày dương lịch theo đúng Rubric 3 điều kiện (us_02 & CF-14..CF-17, DAT 05):
+    - Hồ sơ `workflow_state='invalid'` bị loại khỏi gán nhãn POSITIVE/NEGATIVE (`Unknown` / `INVALID_EXCLUDED`).
+    - Hồ sơ đóng sớm (`workflow_state='withdrawn'` trước 60 ngày) vẫn giữ `t0_time` ban đầu:
+      + Nếu đã có đủ 3/3 tiêu chí + evidence trước khi đóng trong <= 60 ngày -> `POSITIVE`.
+      + Nếu hết 60 ngày với `observer_coverage='FULL'` và không có sự kiện đạt chuẩn -> `NEGATIVE`.
+      + Ngược lại (chưa đủ 60 ngày hoặc quan sát thiếu) -> `Unknown` (`IMMATURE_EARLY_CLOSURE`).
     - Chuyển CRM stage sang "Qualified" nhưng evidence_checklist_passed=False -> không được gán POSITIVE.
-    - Đủ > 60 ngày với observer_coverage='FULL' và không có sự kiện đạt chuẩn -> NEGATIVE.
+    - Đủ >= 60 ngày với observer_coverage='FULL' và không có sự kiện đạt chuẩn -> NEGATIVE.
     - Chưa đủ 60 ngày và chưa đạt chuẩn -> Unknown (IMMATURE).
     """
     t0_dt = datetime.fromisoformat(t0_time.replace("Z", "+00:00"))
@@ -35,6 +40,16 @@ def evaluate_60d_outcome_label(
         obs_dt = obs_dt.replace(tzinfo=VN_TZ)
 
     elapsed_days = (obs_dt - t0_dt).total_seconds() / 86400.0
+    norm_state = str(workflow_state or "").strip().lower()
+    if norm_state == "invalid":
+        return {
+            "label": "Unknown",
+            "maturity_state": "INVALID_EXCLUDED",
+            "elapsed_days": round(elapsed_days, 2),
+            "t0_time_preserved": t0_time,
+            "reason": "Invalid enquiry excluded from POSITIVE/NEGATIVE labeling per DAT 05",
+        }
+
     all_three = bool(business_need_confirmed and product_fit_confirmed and agreed_next_step_confirmed)
 
     if all_three and evidence_checklist_passed and elapsed_days <= MATURE_HORIZON_DAYS:
@@ -42,15 +57,31 @@ def evaluate_60d_outcome_label(
             "label": "POSITIVE",
             "maturity_state": "MATURE",
             "elapsed_days": round(elapsed_days, 2),
+            "t0_time_preserved": t0_time,
             "reason": "Evidenced 3/3 rubric criteria within 60 calendar days",
         }
 
     if elapsed_days >= MATURE_HORIZON_DAYS and str(observer_coverage).strip().upper() == "FULL":
+        neg_reason = (
+            "Early closure (withdrawn): full 60-day horizon elapsed with complete observation and no qualifying event"
+            if norm_state == "withdrawn"
+            else "Full 60-day horizon elapsed with complete observation and no qualifying event"
+        )
         return {
             "label": "NEGATIVE",
             "maturity_state": "MATURE",
             "elapsed_days": round(elapsed_days, 2),
-            "reason": "Full 60-day horizon elapsed with complete observation and no qualifying event",
+            "t0_time_preserved": t0_time,
+            "reason": neg_reason,
+        }
+
+    if norm_state == "withdrawn":
+        return {
+            "label": "Unknown",
+            "maturity_state": "IMMATURE_EARLY_CLOSURE",
+            "elapsed_days": round(elapsed_days, 2),
+            "t0_time_preserved": t0_time,
+            "reason": "Early closure (withdrawn) before 60-day maturity or incomplete observation; original t0_time preserved",
         }
 
     reason = "Immature horizon (< 60 days) without full evidenced qualification"
@@ -61,7 +92,48 @@ def evaluate_60d_outcome_label(
         "label": "Unknown",
         "maturity_state": "IMMATURE",
         "elapsed_days": round(elapsed_days, 2),
+        "t0_time_preserved": t0_time,
         "reason": reason,
+    }
+
+
+def resolve_reopened_enquiry_identity(
+    *,
+    original_enquiry_id: str,
+    original_t0_time: str,
+    same_underlying_need: bool,
+    steward_confirmed_new_need: bool = False,
+    new_enquiry_id: str | None = None,
+    new_t0_time: str | None = None,
+) -> dict[str, Any]:
+    """
+    DAT 05 & us_02: Quy tắc xử lý hồ sơ mở lại (Reopened Enquiries):
+    - Cùng một nhu cầu mua hàng ban đầu (hoặc chưa có xác nhận Data Steward) -> giữ nguyên
+      `enquiry_id` và `t0_time` gốc để tránh nhân đôi vị trí hàng đợi hay đếm đúp kết quả.
+    - Chỉ tạo hồ sơ mới với `t0_time` mới khi tách biệt hoàn toàn nhu cầu mua hàng/dự án
+      VÀ có xác nhận tường minh của Data Steward (`steward_confirmed_new_need=True`).
+    """
+    if same_underlying_need or not steward_confirmed_new_need:
+        return {
+            "action": "KEEP_ORIGINAL_IDENTITY",
+            "enquiry_id": original_enquiry_id,
+            "t0_time": original_t0_time,
+            "reopened_same_need": True,
+            "steward_confirmed_new_need": bool(steward_confirmed_new_need),
+            "reason": "Preserved original enquiry_id and t0_time to prevent duplicate queue slots or outcome double-counting",
+        }
+
+    if not new_enquiry_id or not new_t0_time:
+        raise ValueError("new_enquiry_id and new_t0_time are required when creating a steward-approved new enquiry.")
+
+    return {
+        "action": "CREATE_NEW_ENQUIRY_WITH_STEWARD_APPROVAL",
+        "enquiry_id": str(new_enquiry_id).strip(),
+        "t0_time": str(new_t0_time).strip(),
+        "reopened_same_need": False,
+        "steward_confirmed_new_need": True,
+        "original_enquiry_id_ref": original_enquiry_id,
+        "reason": "Distinct purchasing need/project confirmed by Data Steward; created new enquiry with new t0_time",
     }
 
 

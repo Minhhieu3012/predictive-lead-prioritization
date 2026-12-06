@@ -41,6 +41,8 @@
         <div class="meta">
           <span>Vai trò: <strong id="current-role">-</strong></span>
           <span>Chế độ: <span id="scoring-mode" class="badge badge-info">RULES_BASELINE</span></span>
+          <span>Phiên bản: <strong id="version-meta">-</strong></span>
+          <span>Mốc nguồn (cutoff): <strong id="source-cutoff">-</strong></span>
           <span>Cohort: <strong id="cohort-id">-</strong></span>
           <span>Công suất K: <strong id="capacity-k">25</strong></span>
           <span>Exploration 10%: <strong id="explore-count">0</strong></span>
@@ -55,6 +57,9 @@
 
       <div class="banner-disclaimer">
         <strong>Lưu ý phi nhân quả:</strong> Điểm ưu tiên chỉ mang tính hỗ trợ sắp xếp, không phải xác suất thắng đơn hay quan hệ nhân quả (tuyệt đối không hiểu là % tỷ lệ chốt đơn). Hệ thống không tự gửi email/gọi điện/tạo hợp đồng hay sửa CRM gốc.
+      </div>
+      <div id="contact-permission-reminder" class="banner-disclaimer">
+        <strong>Lưu ý quyền liên hệ gốc:</strong> Thứ hạng ưu tiên không cấp quyền liên hệ — nhân viên phải tự kiểm tra quyền liên hệ gốc (authoritative contact permission) trên CRM trước khi liên hệ.
       </div>
 
       <div id="stale-banner" class="banner-hold"></div>
@@ -634,14 +639,28 @@
               <th>final_work_order</th>
               <th>cohort_id / owner</th>
               <th>Hồ sơ & Khách hàng</th>
-              <th>Điểm (phi %) & Chế độ</th>
+              <th>Điểm (phi %) · Chế độ · Phiên bản &amp; Mốc nguồn</th>
               <th>snapshot_age / SLA</th>
-              <th>Tối đa 3 yếu tố đóng góp & Dấu thời gian</th>
+              <th>Tối đa 3 yếu tố đóng góp, Giá trị nguồn (t0) &amp; Dấu thời gian</th>
               <th>Thao tác (ACCEPT / OVERRIDE)</th>
             </tr>
           </thead>
           <tbody id="queue-body"></tbody>
         </table>
+        <div id="queue-pagination" class="pagination-bar" style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px;flex-wrap:wrap;">
+          <span id="pagination-summary" class="factor-ts">Hiển thị 0 / 0 hồ sơ</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <label for="page-limit-select" class="factor-ts">Số dòng/trang:</label>
+            <select id="page-limit-select" class="overflow-select">
+              <option value="25">25</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+            </select>
+            <button id="btn-prev-page" type="button" class="btn-secondary btn-sm" disabled>Trang trước</button>
+            <span id="pagination-info">Trang 1 / 1</span>
+            <button id="btn-next-page" type="button" class="btn-secondary btn-sm" disabled>Trang sau</button>
+          </div>
+        </div>
       </div>
     </div>
 

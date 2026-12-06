@@ -1,50 +1,439 @@
 {
-  "evaluation_version": "gate-g1-eval-v1.0.0",
+  "evaluation_version": "gate-g1-eval-v1.1.0",
   "data_origin": "SYNTHETIC",
   "model_version": "plpt-logreg-v1.0.0",
   "capacity_k": 25,
+  "train_cohort_counts": {
+    "total": 1162,
+    "positive": 192,
+    "negative": 970,
+    "mature_horizon_days": 60,
+    "g0_floor_met": true
+  },
   "cohort_counts": {
     "total_eligible": 50,
     "verified_positive": 0,
     "verified_negative": 0,
     "unknown_immature": 50,
-    "outcome_coverage_pct": 0.0
+    "outcome_coverage_pct": 0.0,
+    "overall_prevalence": 0.0,
+    "known_label_prevalence": 0.0
+  },
+  "prevalence": {
+    "overall_prevalence": 0.0,
+    "known_label_prevalence": 0.0,
+    "segment_prevalence": {
+      "new_accounts": {
+        "total": 15,
+        "known_labels": 0,
+        "positive": 0,
+        "overall_prevalence": 0.0,
+        "known_label_prevalence": 0.0
+      },
+      "returning_accounts": {
+        "total": 35,
+        "known_labels": 0,
+        "positive": 0,
+        "overall_prevalence": 0.0,
+        "known_label_prevalence": 0.0
+      }
+    }
+  },
+  "score_coverage": {
+    "rules_baseline_score_coverage_pct": 100.0,
+    "candidate_model_score_coverage_pct": 100.0,
+    "rules_baseline_valid_scores": 50,
+    "candidate_model_valid_scores": 50,
+    "total_eligible": 50
+  },
+  "concentrated_missing_labels": {
+    "concentrated_missing_labels_detected": true,
+    "concentrated_missing_labels_ok": false,
+    "overall_missing_pct": 100.0,
+    "min_segment_size": 10,
+    "abs_threshold_pct": 20.0,
+    "diff_threshold_pp": 15.0,
+    "alerts": [
+      {
+        "dimension": "cohort_date",
+        "segment": "2026-12-05",
+        "total_count": 17,
+        "missing_count": 17,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "cohort_date",
+        "segment": "2026-12-06",
+        "total_count": 33,
+        "missing_count": 33,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "cohort_week",
+        "segment": "2026-W49",
+        "total_count": 50,
+        "missing_count": 50,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "enquiry_channel_at_t0",
+        "segment": "Referral",
+        "total_count": 17,
+        "missing_count": 17,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "enquiry_channel_at_t0",
+        "segment": "Website",
+        "total_count": 11,
+        "missing_count": 11,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "product_family",
+        "segment": "Drive_BienTan",
+        "total_count": 14,
+        "missing_count": 14,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "product_family",
+        "segment": "Motor_DongCo",
+        "total_count": 19,
+        "missing_count": 19,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "product_family",
+        "segment": "Transmission_HopSo",
+        "total_count": 17,
+        "missing_count": 17,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "region_at_t0",
+        "segment": "Central",
+        "total_count": 15,
+        "missing_count": 15,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "region_at_t0",
+        "segment": "North",
+        "total_count": 20,
+        "missing_count": 20,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "region_at_t0",
+        "segment": "South",
+        "total_count": 15,
+        "missing_count": 15,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "account_segment",
+        "segment": "new_accounts",
+        "total_count": 15,
+        "missing_count": 15,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      },
+      {
+        "dimension": "account_segment",
+        "segment": "returning_accounts",
+        "total_count": 35,
+        "missing_count": 35,
+        "missing_pct": 100.0,
+        "overall_missing_pct": 100.0,
+        "diff_from_overall_pp": 0.0,
+        "reasons": [
+          "MISSING_PCT_GT_20PCT"
+        ]
+      }
+    ],
+    "dimensions_checked": [
+      "cohort_date",
+      "cohort_week",
+      "enquiry_channel_at_t0",
+      "product_family",
+      "region_at_t0",
+      "account_segment"
+    ],
+    "dimension_summaries": {
+      "cohort_date": [
+        {
+          "segment": "2026-12-05",
+          "total_count": 17,
+          "missing_count": 17,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "2026-12-06",
+          "total_count": 33,
+          "missing_count": 33,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        }
+      ],
+      "cohort_week": [
+        {
+          "segment": "2026-W49",
+          "total_count": 50,
+          "missing_count": 50,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        }
+      ],
+      "enquiry_channel_at_t0": [
+        {
+          "segment": "Email",
+          "total_count": 7,
+          "missing_count": 7,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": false,
+          "flagged": false
+        },
+        {
+          "segment": "Phone",
+          "total_count": 6,
+          "missing_count": 6,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": false,
+          "flagged": false
+        },
+        {
+          "segment": "Referral",
+          "total_count": 17,
+          "missing_count": 17,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "Trade Fair",
+          "total_count": 9,
+          "missing_count": 9,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": false,
+          "flagged": false
+        },
+        {
+          "segment": "Website",
+          "total_count": 11,
+          "missing_count": 11,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        }
+      ],
+      "product_family": [
+        {
+          "segment": "Drive_BienTan",
+          "total_count": 14,
+          "missing_count": 14,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "Motor_DongCo",
+          "total_count": 19,
+          "missing_count": 19,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "Transmission_HopSo",
+          "total_count": 17,
+          "missing_count": 17,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        }
+      ],
+      "region_at_t0": [
+        {
+          "segment": "Central",
+          "total_count": 15,
+          "missing_count": 15,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "North",
+          "total_count": 20,
+          "missing_count": 20,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "South",
+          "total_count": 15,
+          "missing_count": 15,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        }
+      ],
+      "account_segment": [
+        {
+          "segment": "new_accounts",
+          "total_count": 15,
+          "missing_count": 15,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        },
+        {
+          "segment": "returning_accounts",
+          "total_count": 35,
+          "missing_count": 35,
+          "missing_pct": 100.0,
+          "diff_from_overall_pp": 0.0,
+          "eligible_size": true,
+          "flagged": true
+        }
+      ]
+    }
   },
   "sealed_cohort_fingerprint": "3363339bb3a57fdaa871f8132467c6371aded758331be6b75213a15d883644f9",
   "rules_baseline_metrics": {
-    "selected_count": 28,
+    "selected_count": 42,
     "precision_at_k_conservative": 0.0,
     "precision_at_k_upper_bound": 1.0,
     "recall_at_k": 0.0,
     "average_precision": 0.0,
     "selected_outcome_coverage_pct": 0.0,
+    "score_coverage_pct": 100.0,
+    "valid_score_count": 50,
     "new_account_precision_at_k": 0.0,
     "returning_account_precision_at_k": 0.0
   },
   "candidate_model_metrics": {
-    "selected_count": 28,
+    "selected_count": 42,
     "precision_at_k_conservative": 0.0,
     "precision_at_k_upper_bound": 1.0,
     "recall_at_k": 0.0,
     "average_precision": 0.0,
     "selected_outcome_coverage_pct": 0.0,
+    "score_coverage_pct": 100.0,
+    "valid_score_count": 50,
     "new_account_precision_at_k": 0.0,
     "returning_account_precision_at_k": 0.0
   },
   "segment_breakdown": {
     "new_accounts": {
       "rules_baseline_precision_at_k": 0.0,
-      "candidate_model_precision_at_k": 0.0
+      "candidate_model_precision_at_k": 0.0,
+      "overall_prevalence": 0.0,
+      "known_label_prevalence": 0.0
     },
     "returning_accounts": {
       "rules_baseline_precision_at_k": 0.0,
-      "candidate_model_precision_at_k": 0.0
+      "candidate_model_precision_at_k": 0.0,
+      "overall_prevalence": 0.0,
+      "known_label_prevalence": 0.0
     }
   },
   "lift_and_uncertainty": {
     "precision_at_k_lift": null,
+    "bootstrap_scheme": "DUAL_CONSERVATIVE_TIME_BLOCK_AND_ACCOUNT_CLUSTER",
+    "sufficient_clusters": false,
+    "n_clusters": 2,
+    "n_time_blocks": 2,
+    "n_account_clusters": 47,
     "paired_diff_mean": 0.0,
     "paired_95_ci": [
+      0.0,
+      0.0
+    ],
+    "time_block_ci": [
+      0.0,
+      0.0
+    ],
+    "account_cluster_ci": [
       0.0,
       0.0
     ],
@@ -58,6 +447,8 @@
     "G1-C5": false,
     "G1-C6": false,
     "G1-C7": false,
+    "TRAIN_FLOOR_VERIFIED": true,
+    "CONCENTRATED_MISSING_LABELS_OK": false,
     "REAL_DATA_VERIFIED": false
   },
   "failed_criteria": [
@@ -65,6 +456,7 @@
     "G1-C5",
     "G1-C6",
     "G1-C7",
+    "CONCENTRATED_MISSING_LABELS_OK",
     "REAL_DATA_VERIFIED"
   ],
   "gate_g1_decision": "FALLBACK_RULES_BASELINE",

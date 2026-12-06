@@ -1,6 +1,6 @@
 {
-  "dossier_version": "gate-g3-g4-v1.0.0",
-  "generated_at": "2026-12-03T22:23:11+07:00",
+  "dossier_version": "gate-g3-g4-v1.1.0",
+  "generated_at": "2026-12-06T15:41:21+07:00",
   "data_origin": "SYNTHETIC",
   "academic_scope_notice": "Các chỉ số vận hành và kiểm thử hiện tại được thu thập trên dữ liệu SYNTHETIC phục vụ nghiệm thu kỹ thuật Gate G3; chưa thay thế kết quả kinh doanh thực tế (causal revenue).",
   "gate_g3_technical_evidence": {
@@ -14,65 +14,481 @@
     },
     "batch_scoring_sla": {
       "target_minutes": 15,
+      "target_max_records": 5000,
       "active_serving_mode": "RULES_BASELINE",
-      "auto_retrain_enabled": false
-    },
-    "pilot_20bd_summary": {
-      "observed_business_days": 0,
-      "min_business_days_required": 20,
-      "min_20bd_met": false,
-      "total_enquiries_reviewed": 0,
-      "avg_minutes_per_lead": null,
-      "baseline_minutes_per_lead": 6.0,
-      "effort_reduction_pct": null,
-      "effort_target_20pct_met": false,
-      "due_on_time_rate": null,
-      "due_date_non_inferior": null,
-      "total_overrides": 0,
-      "pilot_assignments_count": 0,
-      "account_assignment_conflict_count": 0,
-      "treatment_arm_counts": {},
-      "exposure_logs_count": 0,
-      "table_isolation": {
-        "exposure_logs_count": 0,
-        "staff_override_logs_count": 0,
-        "outcome_events_count": 1250,
-        "isolated_tables": true
+      "auto_retrain_enabled": false,
+      "latest_batch_run": {
+        "id": 1,
+        "batch_type": "SHADOW_SCORING",
+        "status": "SUCCESS",
+        "total_records": 945,
+        "processed_records": 945,
+        "failed_records": 0,
+        "duration_seconds": 0.1765,
+        "sla_limit_seconds": 900.0,
+        "sla_met": 1,
+        "model_version": "plpt-logreg-v1.0.0",
+        "error_detail": null,
+        "started_at": "2026-12-02T20:39:53+07:00",
+        "finished_at": "2026-12-02T20:39:53+07:00"
       }
     },
+    "pilot_20bd_summary": {
+      "observed_business_days": 2,
+      "min_business_days_required": 20,
+      "min_20bd_met": false,
+      "total_enquiries_reviewed": 30,
+      "avg_minutes_per_lead": 3.4,
+      "baseline_minutes_per_lead": 6.0,
+      "effort_reduction_pct": 43.33,
+      "effort_target_20pct_met": true,
+      "due_on_time_rate": 1.0,
+      "due_date_non_inferior": null,
+      "total_overrides": 0,
+      "pilot_assignments_count": 1,
+      "account_assignment_conflict_count": 0,
+      "treatment_arm_counts": {
+        "SUPERVISED_TREATMENT": 1
+      },
+      "exposure_logs_count": 6,
+      "table_isolation": {
+        "exposure_logs_count": 6,
+        "staff_override_logs_count": 3,
+        "outcome_events_count": 1250,
+        "isolated_tables": true
+      },
+      "baseline_on_time_rate": null,
+      "baseline_on_time_rate_status": "PENDING_REAL_PILOT_BASELINE",
+      "baseline_on_time_rate_note": "PENDING_REAL_PILOT_BASELINE — chưa có dữ liệu tỷ lệ đúng hạn nền thực tế từ SongNhat (truyền tham số baseline_on_time_rate hoặc biến môi trường PILOT_BASELINE_ON_TIME_RATE khi mở Pilot thật)."
+    },
     "drift_monitoring": {
-      "snapshots_recorded": 0,
-      "latest_snapshot": null
+      "snapshots_recorded": 11,
+      "latest_snapshot": {
+        "id": 11,
+        "as_of_date": "2026-12-03",
+        "daily_volume": 1212,
+        "score_coverage_pct": 69.97,
+        "unscored_count": 364,
+        "missingness_json": "{\"product_family\": 0.0, \"spec_completeness\": 0.0, \"is_urgent_replacement\": 0.0, \"contract_due_date\": 0.0, \"industry_at_t0\": 0.0, \"enquiry_channel_at_t0\": 0.0, \"region_at_t0\": 0.0, \"estimated_value_band_at_t0\": 0.0}",
+        "missingness_delta_json": "{\"product_family\": 0.0, \"spec_completeness\": 0.0, \"is_urgent_replacement\": 0.0, \"contract_due_date\": 0.0, \"industry_at_t0\": 0.0, \"enquiry_channel_at_t0\": 0.0, \"region_at_t0\": 0.0, \"estimated_value_band_at_t0\": 0.0}",
+        "source_mix_json": "{\"Trade Fair\": 25.99, \"Referral\": 25.91, \"Website\": 24.83, \"Direct Sales\": 23.27}",
+        "alerts_json": "[{\"code\": \"LOW_COVERAGE\", \"score_coverage_pct\": 69.97, \"threshold_pct\": 90.0, \"detail\": \"Độ bao phủ chấm điểm 69.97% dưới ngưỡng 90%.\"}]",
+        "investigation_triggered": 1,
+        "recommended_fallback_to_rules": 1,
+        "auto_retrain_allowed": 0,
+        "created_at": "2026-12-03T14:47:56+07:00"
+      }
     }
   },
   "gate_g4_ops_and_exit_evidence": {
     "backup_retention_days": 35,
     "rto_target_hours": 4,
     "rpo_target_hours": 24,
-    "recovery_drills_recorded": 0,
+    "recovery_drills_recorded": 1,
+    "latest_recovery_drill": {
+      "drill_id": "DRILL-20261206T153509",
+      "status": "PASSED",
+      "sha256_verified": "03ba6f376827aec2430d8c124519ddb6d559fef24fd49bf47f30851e42daf7d5",
+      "replayed_blocks": 0,
+      "replayed_deletions": 0,
+      "rto_elapsed_seconds": 0.0571,
+      "rpo_hours_estimate": 0.0,
+      "rto_passed": true,
+      "rpo_passed": true,
+      "api_locked_during_restore": true,
+      "triggered_by": "QA_OPS_DOSSIER_DRILL",
+      "executed_at": "2026-12-06T15:35:09+07:00"
+    },
+    "ops_07_verification_mechanism": "src/ops/backup_restore.py::run_recovery_drill (SQLite WAL-safe backup + SHA-256 + restore sang target cô lập + replay blocked_accounts/deletion_withdrawal_logs + ghi recovery_audit_logs)",
     "portable_exit_module": "src/ops/portable_exit.py",
-    "neutral_reader_verified": true
+    "neutral_reader_verified": true,
+    "portable_exit_verification": {
+      "status": "VERIFIED",
+      "verified_at": "2026-12-06T15:41:21+07:00",
+      "neutral_reader": "python_stdlib_only",
+      "tables_exported": 9,
+      "total_records_exported": 3456,
+      "verified_files_count": 12,
+      "export_manifest_sha256": "09e76ef82fea383dc4e29712a7ff9eeff5aaf9694658c044fd55e44ce4c5af9c",
+      "checksum_mismatches": [],
+      "row_count_mismatches": []
+    }
   },
-  "sec_05_review_checklist": [
+  "sec_05_exclusionary_proxy_review": {
+    "review_standard": "SEC 05 (RFP Page 9 — Exclusionary Proxy & Feature Segment Review)",
+    "generated_at": "2026-12-06T15:41:21+07:00",
+    "data_origin": "SYNTHETIC",
+    "source_type": "sqlite:clean_enquiries",
+    "source_path": "D:\\UTH-Tai Lieu HKDN\\predictive-lead-prioritization\\data\\songnhat.db",
+    "total_records": 1212,
+    "monitored_feature_columns": [
+      "product_family",
+      "spec_completeness",
+      "is_urgent_replacement",
+      "contract_due_date",
+      "industry_at_t0",
+      "enquiry_channel_at_t0",
+      "region_at_t0",
+      "estimated_value_band_at_t0",
+      "account_age_days_at_t0",
+      "prior_purchase_count_at_t0"
+    ],
+    "overall_feature_missingness_pct": 0.0,
+    "overall_score_coverage_pct": 69.97,
+    "overall_known_outcome_count": 1162,
+    "overall_positive_yield_pct": 16.52,
+    "proxy_groups": {
+      "region": {
+        "dimension": "region",
+        "source_column": "region_at_t0",
+        "description": "Khu vực địa lý (region_at_t0)",
+        "segments": [
+          {
+            "segment": "North",
+            "count": 408,
+            "share_pct": 33.66,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 70.83,
+            "known_outcome_count": 388,
+            "positive_count": 66,
+            "positive_yield_pct": 17.01,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Central",
+            "count": 403,
+            "share_pct": 33.25,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 67.99,
+            "known_outcome_count": 388,
+            "positive_count": 59,
+            "positive_yield_pct": 15.21,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "South",
+            "count": 401,
+            "share_pct": 33.09,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 71.07,
+            "known_outcome_count": 386,
+            "positive_count": 67,
+            "positive_yield_pct": 17.36,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          }
+        ],
+        "positive_yield_spread_pp": 2.15,
+        "segments_requiring_rules_baseline_review": [
+          "North",
+          "Central",
+          "South"
+        ]
+      },
+      "value_band": {
+        "dimension": "value_band",
+        "source_column": "estimated_value_band_at_t0",
+        "description": "Quy mô / dải giá trị (estimated_value_band_at_t0)",
+        "segments": [
+          {
+            "segment": "Under_50M",
+            "count": 337,
+            "share_pct": 27.81,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 70.03,
+            "known_outcome_count": 321,
+            "positive_count": 57,
+            "positive_yield_pct": 17.76,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "50M_200M",
+            "count": 302,
+            "share_pct": 24.92,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 70.53,
+            "known_outcome_count": 289,
+            "positive_count": 46,
+            "positive_yield_pct": 15.92,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Over_500M",
+            "count": 296,
+            "share_pct": 24.42,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 71.62,
+            "known_outcome_count": 285,
+            "positive_count": 44,
+            "positive_yield_pct": 15.44,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "200M_500M",
+            "count": 277,
+            "share_pct": 22.85,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 67.51,
+            "known_outcome_count": 267,
+            "positive_count": 45,
+            "positive_yield_pct": 16.85,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          }
+        ],
+        "positive_yield_spread_pp": 2.32,
+        "segments_requiring_rules_baseline_review": [
+          "Under_50M",
+          "50M_200M",
+          "Over_500M",
+          "200M_500M"
+        ]
+      },
+      "channel": {
+        "dimension": "channel",
+        "source_column": "enquiry_channel_at_t0",
+        "description": "Kênh nguồn tiếp nhận (enquiry_channel_at_t0 / source)",
+        "segments": [
+          {
+            "segment": "Website",
+            "count": 264,
+            "share_pct": 21.78,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 69.32,
+            "known_outcome_count": 253,
+            "positive_count": 55,
+            "positive_yield_pct": 21.74,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Email",
+            "count": 242,
+            "share_pct": 19.97,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 70.66,
+            "known_outcome_count": 235,
+            "positive_count": 52,
+            "positive_yield_pct": 22.13,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Trade Fair",
+            "count": 239,
+            "share_pct": 19.72,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 71.97,
+            "known_outcome_count": 230,
+            "positive_count": 34,
+            "positive_yield_pct": 14.78,
+            "small_sample_flag": true,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Referral",
+            "count": 235,
+            "share_pct": 19.39,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 69.36,
+            "known_outcome_count": 218,
+            "positive_count": 26,
+            "positive_yield_pct": 11.93,
+            "small_sample_flag": true,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Phone",
+            "count": 232,
+            "share_pct": 19.14,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 68.53,
+            "known_outcome_count": 226,
+            "positive_count": 25,
+            "positive_yield_pct": 11.06,
+            "small_sample_flag": true,
+            "low_coverage_flag": true
+          }
+        ],
+        "positive_yield_spread_pp": 11.07,
+        "segments_requiring_rules_baseline_review": [
+          "Website",
+          "Email",
+          "Trade Fair",
+          "Referral",
+          "Phone"
+        ]
+      },
+      "product_family": {
+        "dimension": "product_family",
+        "source_column": "product_family",
+        "description": "Dòng sản phẩm (product_family)",
+        "segments": [
+          {
+            "segment": "Drive_BienTan",
+            "count": 408,
+            "share_pct": 33.66,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 68.38,
+            "known_outcome_count": 394,
+            "positive_count": 70,
+            "positive_yield_pct": 17.77,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Motor_DongCo",
+            "count": 403,
+            "share_pct": 33.25,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 68.98,
+            "known_outcome_count": 384,
+            "positive_count": 60,
+            "positive_yield_pct": 15.62,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "Transmission_HopSo",
+            "count": 401,
+            "share_pct": 33.09,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 72.57,
+            "known_outcome_count": 384,
+            "positive_count": 62,
+            "positive_yield_pct": 16.15,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          }
+        ],
+        "positive_yield_spread_pp": 2.15,
+        "segments_requiring_rules_baseline_review": [
+          "Drive_BienTan",
+          "Motor_DongCo",
+          "Transmission_HopSo"
+        ]
+      },
+      "new_vs_returning": {
+        "dimension": "new_vs_returning",
+        "source_column": "prior_purchase_count_at_t0",
+        "description": "Trạng thái tài khoản mới vs. cũ (prior == 0 vs > 0)",
+        "segments": [
+          {
+            "segment": "RETURNING_ACCOUNT",
+            "count": 985,
+            "share_pct": 81.27,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 70.86,
+            "known_outcome_count": 950,
+            "positive_count": 157,
+            "positive_yield_pct": 16.53,
+            "small_sample_flag": false,
+            "low_coverage_flag": true
+          },
+          {
+            "segment": "NEW_ACCOUNT",
+            "count": 227,
+            "share_pct": 18.73,
+            "feature_missingness_pct": 0.0,
+            "score_coverage_pct": 66.08,
+            "known_outcome_count": 212,
+            "positive_count": 35,
+            "positive_yield_pct": 16.51,
+            "small_sample_flag": true,
+            "low_coverage_flag": true
+          }
+        ],
+        "positive_yield_spread_pp": 0.02,
+        "segments_requiring_rules_baseline_review": [
+          "RETURNING_ACCOUNT",
+          "NEW_ACCOUNT"
+        ]
+      }
+    },
+    "non_causal_and_selection_bias_notice": "SEC 05 / DAT 08 / MOD 04: Các chỉ số theo phân khúc phản ánh mẫu thẩm định quan sát được dưới chính sách phân bổ sự chú ý lịch sử của đội Sales (historical selection & attention bias). Đây KHÔNG phải bằng chứng về nhu cầu tiềm ẩn thực sự (latent demand), KHÔNG phải tác động nhân quả của việc liên hệ bán hàng (non-causal), và KHÔNG cấu thành tuyên bố công bằng thiếu căn cứ (no unsupported fairness claims).",
+    "no_unsupported_fairness_claim": true
+  },
+  "security_and_ops_controls_checklist": [
     {
-      "item": "SEC-05-01: Cấm dùng PII trực tiếp (họ tên, SĐT, email, free-text) để chấm điểm",
+      "control_id": "SEC-02",
+      "item": "SEC 02: Cấm dùng PII trực tiếp (họ tên, SĐT, email, free-text) để chấm điểm",
       "status": "VERIFIED",
-      "evidence": "src/features/pre_t0_store.py & *_DO_NOT_USE stripping"
+      "evidence": "src/features/pre_t0_store.py & *_DO_NOT_USE stripping",
+      "note": "Tách riêng khỏi sec_05_exclusionary_proxy_review (SEC 05 rà soát phân khúc proxy loại trừ theo RFP Trang 9)."
     },
     {
-      "item": "SEC-05-02: Cô lập snapshot theo team/account & chống IDOR 403",
+      "control_id": "SEC-01",
+      "item": "SEC 01: Cô lập snapshot theo team/account & chống IDOR 403",
       "status": "VERIFIED",
-      "evidence": "src/services/queue_service.py & src/api/main.py::_assert_scope_for_action"
+      "evidence": "src/services/queue_service.py & src/api/main.py::_assert_scope_for_action",
+      "note": "Kiểm soát phân quyền RBAC 5 vai trò và cô lập phạm vi truy cập theo đội/tài khoản."
     },
     {
-      "item": "SEC-05-03: Khóa phục hồi/xóa replay trước khi mở API (SEC 07)",
+      "control_id": "SEC-07",
+      "item": "SEC 07: Khóa phục hồi/xóa replay trước khi mở API (OPS 07 / SEC 07)",
       "status": "VERIFIED",
-      "evidence": "src/ops/backup_restore.py::restore_backup_with_restriction_replay"
+      "evidence": "src/ops/backup_restore.py::restore_backup_with_restriction_replay",
+      "note": "Bắt buộc tái áp dụng blocked_accounts và deletion_withdrawal_logs trước khi gỡ khóa RESTORE_IN_PROGRESS."
     },
     {
-      "item": "SEC-05-04: Không tự động retrain khi chưa phê duyệt OPS 08",
+      "control_id": "OPS-06",
+      "item": "OPS 06: Không tự động retrain khi chưa phê duyệt (auto_retrain_enabled=false)",
       "status": "VERIFIED",
-      "evidence": "GET /api/v1/monitoring/drift (auto_retrain_enabled=false)"
+      "evidence": "GET /api/v1/monitoring/drift (auto_retrain_enabled=false)",
+      "note": "Khóa cấm tự động huấn luyện lại theo OPS 06 (đã chuẩn hóa từ lỗi đánh máy OPS 08 cũ)."
+    }
+  ],
+  "external_prerequisites_and_limitations": [
+    {
+      "id": "EXT-PREREQ-01",
+      "category": "REAL_DATA_60D_MATURE_FLOOR",
+      "gates_impacted": [
+        "G0",
+        "G1"
+      ],
+      "status": "PENDING_REAL_DATA",
+      "requirement": "Dữ liệu CRM thật (REAL) chín 60 ngày đạt sàn tối thiểu: >= 1.000 hồ sơ huấn luyện chín (>= 100 POSITIVE / >= 100 NEGATIVE) và >= 200 hồ sơ kiểm thử nối tiếp theo thời gian (>= 40 POSITIVE / >= 40 NEGATIVE), giữ tỷ lệ tự nhiên và độ phủ nhãn >= 90%.",
+      "current_state": "Hệ thống đang chạy trên SYNTHETIC_ONLY và tự động khóa cứng FALLBACK_RULES_BASELINE (gate_g1_decider.py & serving_router.py).",
+      "reference": "docs/governance/gate_g1_g3_operational_limitations.md"
+    },
+    {
+      "id": "EXT-PREREQ-02",
+      "category": "REAL_PILOT_20_BUSINESS_DAYS_AND_BASELINE",
+      "gates_impacted": [
+        "G3"
+      ],
+      "status": "PENDING_REAL_PILOT_BASELINE",
+      "requirement": "Vận hành thí điểm có giám sát thực tế tối thiểu >= 20 ngày làm việc sau Gate G2 để đo effort_reduction_pct >= 20% và due_date_non_inferior đối chiếu với baseline_on_time_rate thật.",
+      "current_state": "Hạ tầng telemetry Pilot (pilot_effort_logs, pilot_assignments, exposure_logs) đã hoàn thiện, nhưng chưa có dữ liệu vận hành Pilot thực tế tại SongNhat.",
+      "reference": "docs/governance/60_day_outcome_followup_plan.md"
+    },
+    {
+      "id": "EXT-PREREQ-03",
+      "category": "USER_TRAINING_20_STAFF_AND_VIETNAM_LEGAL_SIGNOFF",
+      "gates_impacted": [
+        "G2"
+      ],
+      "status": "PENDING_SONGNAT_SIGNOFF",
+      "requirement": "Hoàn tất đào tạo và thu thập chữ ký thực tế của 20 nhân sự SongNhat (nắm vững phân biệt Ordinal Rank / Probability / Rules Score và nghĩa vụ tự kiểm tra quyền liên hệ gốc trên CRM) kèm phê duyệt Pháp lý nội bộ SongNhat.",
+      "current_state": "Biên bản gate_g2_user_training_signoff.md và gate_g2_vietnam_legal_signoff.md đang ở trạng thái chờ ký duyệt thực tế (PENDING_TRAINING_SIGNOFF / CHỜ KÝ DUYỆT).",
+      "reference": "artifacts/gate_g2/gate_g2_user_training_signoff.md"
+    },
+    {
+      "id": "EXT-PREREQ-04",
+      "category": "VIETNAM_CLOUD_SUBPROCESSOR_AND_PROD_SECRETS",
+      "gates_impacted": [
+        "G2",
+        "G4"
+      ],
+      "status": "PENDING_PRODUCTION_INFRASTRUCTURE",
+      "requirement": "Triển khai hạ tầng Cloud vùng Việt Nam (100% nội địa), chốt danh sách Subprocessor thực tế, đầu mối hotline sự cố 4 giờ (SEC 08), bật mã hóa at-rest + SESSION_SECRET_KEY thật khi ký hợp đồng hạ tầng sản xuất.",
+      "current_state": "Hồ sơ tuân thủ pháp lý VN & lịch lưu giữ đề xuất Annex C đã hoàn thiện; các ô Nhà cung cấp Cloud VN & Subprocessor thực tế đang để chờ điền khi triển khai Production.",
+      "reference": "docs/governance/vietnam_compliance_and_subprocessor_dossier.md"
     }
   ]
 }

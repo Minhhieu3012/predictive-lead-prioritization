@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 RULES_LABEL = "RULES_BASELINE"
+RULE_VERSION = "rules-baseline-v1.0.0"
 VN_TZ = timezone(timedelta(hours=7))
 
 # Tổng trọng số: 100 điểm (theo docs/discovery/us_02_tieu_chi_rubric_va_trang_thai.md)
@@ -155,17 +156,39 @@ def calculate_rules_score(enquiry: dict[str, Any], now: datetime | None = None) 
         else "Nhom san pham ngoai danh muc (+0d)"
     )
 
-    spec_pts, spec_reason = _score_spec_completeness(
-        _first_value(enquiry, "spec_completeness", "request_completeness_at_t0", "request_completeness")
-    )
+    raw_spec = _first_value(enquiry, "spec_completeness", "request_completeness_at_t0", "request_completeness")
+    spec_pts, spec_reason = _score_spec_completeness(raw_spec)
     age_pts, age_reason = _score_enquiry_age(enquiry, now_dt)
     sla_pts, sla_reason = _score_sla_urgency(enquiry, now_dt)
 
+    t0_val = _first_value(enquiry, "t0_time", "feature_event_time")
+    raw_due = _first_value(enquiry, "contract_due_date", "sla_due_date", "commitment_due_date")
+
     contributions = {
-        "product_fit": {"points": prod_pts, "reason": prod_reason},
-        "spec_completeness": {"points": spec_pts, "reason": spec_reason},
-        "enquiry_age": {"points": age_pts, "reason": age_reason},
-        "sla_urgency": {"points": sla_pts, "reason": sla_reason},
+        "product_fit": {
+            "points": prod_pts,
+            "reason": prod_reason,
+            "feature": "product_family",
+            "permitted_value": product or "N/A",
+        },
+        "spec_completeness": {
+            "points": spec_pts,
+            "reason": spec_reason,
+            "feature": "spec_completeness",
+            "permitted_value": str(raw_spec).strip() if raw_spec is not None and str(raw_spec).strip() != "" else "Minimal",
+        },
+        "enquiry_age": {
+            "points": age_pts,
+            "reason": age_reason,
+            "feature": "t0_time",
+            "permitted_value": str(t0_val).strip() if t0_val is not None and str(t0_val).strip() != "" else "N/A",
+        },
+        "sla_urgency": {
+            "points": sla_pts,
+            "reason": sla_reason,
+            "feature": "contract_due_date",
+            "permitted_value": str(raw_due).strip() if raw_due is not None and str(raw_due).strip() != "" else "N/A",
+        },
     }
 
     total_score = min(100, sum(item["points"] for item in contributions.values()))
@@ -190,13 +213,12 @@ def calculate_rules_score(enquiry: dict[str, Any], now: datetime | None = None) 
     if not reasons:
         reasons.append("Yeu cau bao gia tieu chuan")
 
-    t0_val = _first_value(enquiry, "t0_time", "feature_event_time")
-
     return {
         "enquiry_id": _first_value(enquiry, "enquiry_id", "enquiry_key", "id"),
         "account_key": enquiry.get("account_key"),
         "workflow_state": enquiry.get("workflow_state"),
         "rules_label": RULES_LABEL,
+        "rule_version": RULE_VERSION,
         "score_mode": RULES_LABEL,
         "rules_score": total_score,
         "rule_score": float(total_score),

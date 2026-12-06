@@ -34,14 +34,17 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "ingest:run",
         "quarantine:resolve",
         "dedup:review",
+        "training_data:read",
     },
     "MODEL_REVIEWER": {
         "queue:read",
+        "explanations:read",
         "evaluation:audit",
         "model:approve",
         "model:fallback",
         "monitoring:read",
         "audit:export",
+        "training_data:read",
     },
     "ADMINISTRATOR": {
         "queue:read",
@@ -55,6 +58,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "ops:exit_export",
         "rbac:manage",
         "audit:export",
+        "training_data:read",
     },
 }
 

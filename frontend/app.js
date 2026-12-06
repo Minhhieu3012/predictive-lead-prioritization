@@ -6,6 +6,9 @@ const API_BASE =
     : "http://127.0.0.1:8000";
 
 let currentView = "active";
+let currentPage = 1;
+let pageLimit = 50;
+let totalPages = 1;
 let pendingOverrideEnqId = "";
 let triageStartMs = performance.now();
 
@@ -163,7 +166,13 @@ function buildQueueRow(row) {
   const modeSpan = document.createElement("span");
   modeSpan.className = "badge badge-info";
   modeSpan.textContent = String(row.scoring_mode || "RULES_BASELINE");
-  tdScore.append(scoreStrong, scoreUnit, modeBr, modeSpan);
+  const versionDiv = document.createElement("div");
+  versionDiv.className = "factor-ts";
+  versionDiv.textContent = `Rule: ${row.rule_version || "rules-baseline-v1.0.0"}${row.model_version ? ` | Model: ${row.model_version}` : ""}`;
+  const cutoffDiv = document.createElement("div");
+  cutoffDiv.className = "factor-ts";
+  cutoffDiv.textContent = `Mốc nguồn: ${row.source_cutoff || "-"}`;
+  tdScore.append(scoreStrong, scoreUnit, modeBr, modeSpan, versionDiv, cutoffDiv);
 
   const tdSla = document.createElement("td");
   tdSla.textContent = `Tuổi snapshot: ${row.snapshot_age_hours ?? "-"}h | SLA: ${row.sla_due_timestamp || "-"}`;
@@ -183,15 +192,26 @@ function buildQueueRow(row) {
   }
 
   const tdFactors = document.createElement("td");
-  const factors =
-    row.contributing_factors || (row.reasons || []).map((r) => ({ factor: r, source_timestamp: row.t0_time }));
-  for (const f of factors.slice(0, 3)) {
-    const d = document.createElement("div");
-    d.textContent = `• ${f.factor}`;
-    const ts = document.createElement("div");
-    ts.className = "factor-ts";
-    ts.textContent = `Nguồn t0: ${f.source_timestamp || row.t0_time || "-"}`;
-    tdFactors.append(d, ts);
+  if (row.explanations_redacted) {
+    const redactedDiv = document.createElement("div");
+    redactedDiv.className = "factor-ts";
+    redactedDiv.textContent = "Giải thích được ẩn theo phân quyền vai trò (không có quyền explanations:read).";
+    tdFactors.appendChild(redactedDiv);
+  } else {
+    const factors =
+      row.contributing_factors || (row.reasons || []).map((r) => ({ factor: r, source_timestamp: row.t0_time }));
+    for (const f of factors.slice(0, 3)) {
+      const d = document.createElement("div");
+      d.textContent = `• ${f.factor}`;
+      const pv = document.createElement("div");
+      pv.className = "factor-ts";
+      const featLabel = f.feature ? `${f.feature} = ` : "";
+      pv.textContent = `Giá trị nguồn (t0): ${featLabel}${f.permitted_value ?? "-"}`;
+      const ts = document.createElement("div");
+      ts.className = "factor-ts";
+      ts.textContent = `Nguồn t0: ${f.source_timestamp || row.t0_time || "-"}`;
+      tdFactors.append(d, pv, ts);
+    }
   }
   const noteEl = document.createElement("div");
   noteEl.className = "factor-ts";
@@ -315,8 +335,8 @@ async function loadQueue() {
   const incOverflow = document.getElementById("overflow-toggle").value === "true";
   const params = new URLSearchParams({
     view: currentView,
-    page: "1",
-    limit: incOverflow ? "500" : "50",
+    page: String(currentPage),
+    limit: String(pageLimit),
     include_overflow: String(incOverflow),
   });
   if (qVal) params.set("q", qVal);
@@ -330,6 +350,16 @@ async function loadQueue() {
     }
 
     document.getElementById("scoring-mode").textContent = data.scoring_mode || "RULES_BASELINE";
+    const versionMetaEl = document.getElementById("version-meta");
+    if (versionMetaEl) {
+      const rv = data.rule_version || "rules-baseline-v1.0.0";
+      const mv = data.model_version ? ` / ${data.model_version}` : "";
+      versionMetaEl.textContent = `${rv}${mv}`;
+    }
+    const cutoffEl = document.getElementById("source-cutoff");
+    if (cutoffEl) {
+      cutoffEl.textContent = data.source_cutoff || "-";
+    }
     document.getElementById("cohort-id").textContent = data.cohort_id || "-";
     document.getElementById("capacity-k").textContent = data.capacity_k ?? 25;
     document.getElementById("explore-count").textContent = data.exploration_slots_allocated ?? 0;
@@ -387,11 +417,39 @@ async function loadQueue() {
       frag.appendChild(buildQueueRow(row));
     }
     tbody.replaceChildren(frag);
+    updatePaginationControls(data, items.length);
     window.scrollTo({ top: savedScrollY, behavior: "instant" });
   } catch (err) {
     if (String(err.message) !== "HTTP 401" && String(err.message) !== "Unauthorized") {
       showMessage("err", `Không kết nối được API tại ${API_BASE}.`);
     }
+  }
+}
+
+function updatePaginationControls(data, renderedCount) {
+  const pag = data.pagination || {};
+  const total = Number(pag.total ?? data.total ?? renderedCount ?? 0);
+  const limit = Number(pag.limit ?? data.limit ?? pageLimit);
+  const page = Number(pag.page ?? data.page ?? currentPage);
+  totalPages = Number(pag.total_pages ?? data.total_pages ?? (total > 0 ? Math.ceil(total / limit) : 0));
+  currentPage = Math.max(1, page);
+
+  const displayTotalPages = Math.max(1, totalPages);
+  const infoEl = document.getElementById("pagination-info");
+  if (infoEl) {
+    infoEl.textContent = `Trang ${currentPage} / ${displayTotalPages}`;
+  }
+  const summaryEl = document.getElementById("pagination-summary");
+  if (summaryEl) {
+    summaryEl.textContent = `Hiển thị ${renderedCount} / ${total} hồ sơ`;
+  }
+  const btnPrev = document.getElementById("btn-prev-page");
+  if (btnPrev) {
+    btnPrev.disabled = currentPage <= 1;
+  }
+  const btnNext = document.getElementById("btn-next-page");
+  if (btnNext) {
+    btnNext.disabled = currentPage >= displayTotalPages || totalPages === 0;
   }
 }
 
@@ -487,14 +545,49 @@ function initWorkspaceEvents() {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       currentView = btn.dataset.view;
+      currentPage = 1;
       loadQueue();
     });
   });
 
-  document.getElementById("btn-search").addEventListener("click", loadQueue);
-  document.getElementById("overflow-toggle").addEventListener("change", loadQueue);
+  document.getElementById("btn-search").addEventListener("click", () => {
+    currentPage = 1;
+    loadQueue();
+  });
+  document.getElementById("overflow-toggle").addEventListener("change", () => {
+    currentPage = 1;
+    loadQueue();
+  });
   document.getElementById("btn-refresh").addEventListener("click", loadQueue);
   document.getElementById("btn-submit-block").addEventListener("click", submitBlock);
+
+  const btnPrevPage = document.getElementById("btn-prev-page");
+  if (btnPrevPage) {
+    btnPrevPage.addEventListener("click", () => {
+      if (currentPage > 1) {
+        currentPage -= 1;
+        loadQueue();
+      }
+    });
+  }
+  const btnNextPage = document.getElementById("btn-next-page");
+  if (btnNextPage) {
+    btnNextPage.addEventListener("click", () => {
+      if (currentPage < totalPages) {
+        currentPage += 1;
+        loadQueue();
+      }
+    });
+  }
+  const pageLimitSelect = document.getElementById("page-limit-select");
+  if (pageLimitSelect) {
+    pageLimitSelect.addEventListener("change", () => {
+      const parsed = parseInt(pageLimitSelect.value, 10);
+      pageLimit = Number.isFinite(parsed) && parsed > 0 ? parsed : 50;
+      currentPage = 1;
+      loadQueue();
+    });
+  }
 
   document.getElementById("btn-ov-cancel").addEventListener("click", () => {
     document.getElementById("override-modal").style.display = "none";

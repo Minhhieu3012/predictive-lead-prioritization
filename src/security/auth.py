@@ -852,8 +852,15 @@ def filter_records_by_auth_scope(
             if acct not in allowed_accts:
                 continue
         if norm_team:
+            has_team_col = ("team_id" in row) or ("assigned_team" in row)
             row_team = str(row.get("team_id") or row.get("assigned_team") or "").strip().upper()
-            if row_team and row_team != norm_team:
+            if has_team_col:
+                # Fail-closed: nếu bản ghi có cột team_id/assigned_team mà rỗng hoặc khác đội -> chặn
+                if row_team != norm_team:
+                    continue
+            elif not allowed_accts:
+                # Fail-closed: nếu chỉ phân phạm vi theo team_id (không có assigned_accounts khớp rõ ràng)
+                # mà bản ghi thiếu cột team_id -> chặn thay vì fail-open
                 continue
         filtered.append(row)
     return filtered

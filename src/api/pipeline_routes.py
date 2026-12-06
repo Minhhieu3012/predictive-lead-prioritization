@@ -322,7 +322,7 @@ def get_pipeline_status(
 def run_us03_audit_endpoint(
     _auth: AuthContext | None = Depends(
         require_roles(
-            {"DATA_STEWARD", "SUPERVISOR", "MODEL_REVIEWER", "ADMINISTRATOR"},
+            {"DATA_STEWARD", "MODEL_REVIEWER", "ADMINISTRATOR"},
             enforce_flag_fn=is_rbac_enforced_on_v1,
         )
     ),

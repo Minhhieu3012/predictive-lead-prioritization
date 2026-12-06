@@ -19,6 +19,7 @@ RPO_HOURS = 24
 ANNEX_C_RETENTION_POLICY = {
     "raw_exports_retention_days": 30,
     "audit_and_queue_logs_retention_months": 12,
+    "enquiry_decision_snapshots": "24 tháng",
     "backup_rotation_days": BACKUP_RETENTION_DAYS,
     "storage_region": "Vietnam",
 }

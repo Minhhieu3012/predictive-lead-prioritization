@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from src.rules.rules_engine import RULES_LABEL, build_queue
 
@@ -60,13 +60,16 @@ def resolve_serving_route(
     drift_fallback_triggered: bool = False,
     incident_hold_active: bool = False,
     shadow_enabled: bool = True,
+    latest_batch_status: Optional[str] = None,
+    db_path: Optional[str | Path] = None,
 ) -> ServingRouteDecision:
     """
-    Bộ định tuyến phục vụ theo chiến lược Rules-First (RFP Mục 9 & PLPT-56):
+    Bộ định tuyến phục vụ theo chiến lược Rules-First (RFP Mục 9 & PLPT-56 / OPS-02):
     - Mặc định luôn trả về `RULES_BASELINE`.
     - Chỉ mở nhánh `PREDICTIVE_ML` khi được yêu cầu tường minh VÀ thỏa đồng thời:
       (1) Không có sự cố (`incident_hold_active=False`), kiểm soát ổn (`control_health_ok=True`),
-          không kích hoạt drift fallback (`drift_fallback_triggered=False`);
+          không kích hoạt drift fallback (`drift_fallback_triggered=False`),
+          lô chạy gần nhất không phải `FAILED_PARTIAL`;
       (2) Báo cáo Gate G1 phê duyệt `APPROVED_PREDICTIVE_ML` trên `data_origin == "REAL"`;
       (3) Manifest mô hình có `approval_status == "APPROVED"` và không bị khóa `RULES_BASELINE`.
     - Mọi điều kiện không thỏa đều tự động fallback về `FALLBACK_RULES_BASELINE` kèm lý do rõ ràng.
@@ -107,6 +110,26 @@ def resolve_serving_route(
             rules_only_enforced=True,
             fallback_triggered=True,
             fallback_reason="DRIFT_THRESHOLD_BREACHED",
+            model_version=model_version,
+            shadow_enabled=shadow_enabled,
+        )
+
+    effective_batch_status: str | None = None
+    if latest_batch_status is not None and str(latest_batch_status).strip():
+        effective_batch_status = str(latest_batch_status).strip().upper()
+    elif db_path is not None:
+        from src.models.shadow_runner import get_latest_batch_run_status
+
+        batch_info = get_latest_batch_run_status(db_path)
+        if batch_info.get("status"):
+            effective_batch_status = str(batch_info["status"]).strip().upper()
+
+    if effective_batch_status == "FAILED_PARTIAL":
+        return ServingRouteDecision(
+            active_mode=FALLBACK_SERVING_MODE,
+            rules_only_enforced=True,
+            fallback_triggered=True,
+            fallback_reason="LATEST_BATCH_FAILED_PARTIAL",
             model_version=model_version,
             shadow_enabled=shadow_enabled,
         )

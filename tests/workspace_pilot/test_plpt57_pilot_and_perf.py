@@ -127,6 +127,67 @@ def test_ops03_workspace_queue_p95_under_3s_five_concurrent_sessions(tmp_path: P
     assert p95_seconds <= 3.0, f"Workspace p95={p95_seconds:.3f}s vượt ngưỡng 3.0s (OPS-03)"
 
 
+def test_ops03_workspace_queue_1000_rows_p95_under_3s_five_concurrent_sessions(tmp_path: Path, monkeypatch):
+    """OPS-03 large-cohort load test: 1,000 rows, 5 concurrent sessions, 100 requests, p95 <= 3.0s, 0 HTTP 503 TOCTOU."""
+    db_path = tmp_path / "perf_workspace_1000.db"
+    now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    rows = [
+        make_cf_row(
+            enquiry_id=f"PERF1K-{i:04d}",
+            account_key=f"ACCT-{i % 120:03d}",
+            t0_time=now_iso,
+            extraction_time=now_iso,
+            feature_event_time=now_iso,
+            feature_available_at=now_iso,
+        )
+        for i in range(1000)
+    ]
+    create_clean_db(db_path, rows)
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "q"))
+
+    from src.security.auth import DEFAULT_SESSION_STORE
+
+    DEFAULT_SESSION_STORE._sessions.clear()
+    client = TestClient(app)
+    tokens = [
+        client.post("/auth/login", json={"user_id": f"sales_1k_{i}", "role": "SALES_READER"}).json()["token"]
+        for i in range(5)
+    ]
+
+    def _call_once(idx: int) -> tuple[int, float, int]:
+        page = (idx % 4) + 1
+        t_start = time.perf_counter()
+        resp = client.get(
+            f"/api/v1/workspace/queue?view=active&include_overflow=true&page={page}&limit=25",
+            headers={"Authorization": f"Bearer {tokens[idx % 5]}"},
+        )
+        elapsed = time.perf_counter() - t_start
+        total_pages = int(resp.json().get("total_pages", 0)) if resp.status_code == 200 else 0
+        return resp.status_code, elapsed, total_pages
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        results = list(pool.map(_call_once, range(100)))
+
+    statuses = [r[0] for r in results]
+    latencies = [r[1] for r in results]
+    total_pages_seen = [r[2] for r in results]
+    http_503_count = sum(1 for code in statuses if code == 503)
+    assert http_503_count == 0, f"Phát hiện {http_503_count} lỗi HTTP 503 TOCTOU trên cohort 1.000 dòng!"
+    assert all(code == 200 for code in statuses), f"Có status khác 200: {set(statuses)}"
+    assert all(tp >= 40 for tp in total_pages_seen), f"Pagination total_pages bất thường: {set(total_pages_seen)}"
+
+    p50_seconds = float(np.percentile(latencies, 50))
+    p95_seconds = float(np.percentile(latencies, 95))
+    max_seconds = float(np.max(latencies))
+    print(
+        f"\n[OPS-03 Large Cohort 1,000 Rows] 100 requests / 5 concurrent sessions -> "
+        f"p50={p50_seconds:.4f}s | p95={p95_seconds:.4f}s | max={max_seconds:.4f}s | HTTP 503={http_503_count} "
+        f"(SLA <= 3.0s: PASS)"
+    )
+    assert p95_seconds <= 3.0, f"Workspace 1,000-row p95={p95_seconds:.3f}s vượt ngưỡng 3.0s (OPS-03)"
+
+
 
 def test_plpt70_http_pilot_effort_and_telemetry_endpoints(tmp_path: Path, monkeypatch):
     from src.security.auth import DEFAULT_SESSION_STORE

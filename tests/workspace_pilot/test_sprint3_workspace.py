@@ -285,11 +285,33 @@ def test_workspace_edge_cases_k_and_pagination(tmp_path: Path, monkeypatch):
     _seed_workspace_db(db_pag, count=30, urgent_count=0, days_ago_t0=1)
     monkeypatch.setenv("DATABASE_PATH", str(db_pag))
     monkeypatch.setenv("DAILY_CAPACITY_K", "25")
-    r4 = client.get("/api/v1/workspace/queue?page=1&limit=10", headers=_auth_headers(client, "SALES_READER")).json()
+    hdr = _auth_headers(client, "SALES_READER")
+    r4 = client.get("/api/v1/workspace/queue?page=1&limit=10", headers=hdr).json()
     assert r4["capacity_k"] == 25
     assert r4["total"] == 25
+    assert r4["total_pages"] == 3
+    assert r4["pagination"] == {"page": 1, "limit": 10, "total": 25, "total_pages": 3}
     assert r4["exploration_slots_allocated"] == 2
     assert len(r4["items"]) == 10
+
+    r4_p2 = client.get("/api/v1/workspace/queue?page=2&limit=10", headers=hdr).json()
+    assert r4_p2["page"] == 2
+    assert r4_p2["total_pages"] == 3
+    assert r4_p2["pagination"] == {"page": 2, "limit": 10, "total": 25, "total_pages": 3}
+    assert len(r4_p2["items"]) == 10
+    p1_ids = {x["enquiry_id"] for x in r4["items"]}
+    p2_ids = {x["enquiry_id"] for x in r4_p2["items"]}
+    assert len(p1_ids & p2_ids) == 0
+
+    r4_p3 = client.get("/api/v1/workspace/queue?page=3&limit=10", headers=hdr).json()
+    assert len(r4_p3["items"]) == 5
+    assert r4_p3["pagination"]["total_pages"] == 3
+
+    # Kiểm tra pagination có mặt trên cả view=unscored và view=quarantine
+    r_unsc = client.get("/api/v1/workspace/queue?view=unscored&page=1&limit=5", headers=hdr).json()
+    assert "total_pages" in r_unsc and "pagination" in r_unsc
+    r_quar = client.get("/api/v1/workspace/queue?view=quarantine&page=1&limit=5", headers=hdr).json()
+    assert "total_pages" in r_quar and "pagination" in r_quar
 
 
 def test_workspace_override_reorders_final_work_order_and_tab_separation(tmp_path: Path, monkeypatch):
@@ -340,11 +362,23 @@ def test_workspace_all_5_roles_and_100_req_5_sessions_p95(tmp_path: Path, monkey
         res = client.get("/api/v1/workspace/queue", headers=_auth_headers(client, role))
         assert res.status_code == 200
 
-    # Kiểm tra đo tải 100 request qua 5 phiên đồng thời p95 <= 3.0s
-    def _call(_):
+    # Kiểm tra đo tải 100 request qua 5 phiên đồng thời p95 <= 3.0s (tạo trước 5 token auth)
+    from src.security.auth import DEFAULT_SESSION_STORE
+
+    DEFAULT_SESSION_STORE._sessions.clear()
+    session_headers: list[dict[str, str]] = []
+    for s_idx in range(5):
+        login_res = client.post(
+            "/auth/login",
+            json={"user_id": f"perf_sales_{s_idx}", "role": "SALES_READER"},
+        )
+        assert login_res.status_code == 200, login_res.text
+        session_headers.append({"Authorization": f"Bearer {login_res.json()['token']}"})
+
+    def _call(req_idx: int) -> float:
         t0 = time.perf_counter()
-        r = client.get("/api/v1/workspace/queue", headers=_auth_headers(client, "SALES_READER"))
-        assert r.status_code == 200
+        r = client.get("/api/v1/workspace/queue", headers=session_headers[req_idx % 5])
+        assert r.status_code == 200, f"req={req_idx} status={r.status_code} body={r.text}"
         return time.perf_counter() - t0
 
     with ThreadPoolExecutor(max_workers=5) as ex:
@@ -456,5 +490,171 @@ def test_fractional_carry_across_consecutive_days_and_idempotency(tmp_path: Path
 
     assert explore_counts == [0, 1, 0, 1]
     assert carry_outs == [5, 0, 5, 0]
+
+
+def test_wal_mtime_toctou_safe_on_missing_file(tmp_path: Path):
+    from src.services.queue_service import _get_wal_mtime_ns
+
+    missing_db = tmp_path / "nonexistent.db"
+    assert _get_wal_mtime_ns(missing_db) == 0
+
+
+def test_mod06_explanations_versions_cutoff_and_4b_contact_guards(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "mod06.db"
+    _seed_workspace_db(db_path, count=12, urgent_count=1, days_ago_t0=4)
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path))
+
+    client = TestClient(app)
+    sales_hdr = _auth_headers(client, "SALES_READER")
+
+    # 1) MOD 06: rule_version, model_version, source_cutoff, scoring_mode & permitted_value trên /api/v1/workspace/queue
+    ws_res = client.get("/api/v1/workspace/queue", headers=sales_hdr)
+    assert ws_res.status_code == 200
+    ws = ws_res.json()
+    assert ws["rule_version"] == "rules-baseline-v1.0.0"
+    assert "model_version" in ws
+    assert ws["source_cutoff"] is not None and "T" in ws["source_cutoff"]
+    assert ws["explanations_redacted_for_role"] is False
+
+    first_item = ws["items"][0]
+    assert first_item["rule_version"] == "rules-baseline-v1.0.0"
+    assert "model_version" in first_item
+    assert first_item["source_cutoff"] == ws["source_cutoff"]
+    assert first_item["scoring_mode"] == ws["scoring_mode"]
+    assert 1 <= len(first_item["contributing_factors"]) <= 3
+    for cf in first_item["contributing_factors"]:
+        assert cf.get("feature")
+        assert cf.get("permitted_value") not in (None, "")
+        assert cf.get("factor")
+        assert "source_timestamp" in cf
+
+    # 2) /api/queue cũng trả rule_version, model_version, source_cutoff
+    leg_res = client.get("/api/queue?limit=5", headers=sales_hdr)
+    assert leg_res.status_code == 200
+    leg = leg_res.json()
+    assert leg["rule_version"] == "rules-baseline-v1.0.0"
+    assert "model_version" in leg
+    assert leg["source_cutoff"] is not None
+    assert leg["items"][0]["rule_version"] == "rules-baseline-v1.0.0"
+    assert leg["items"][0]["source_cutoff"] == leg["source_cutoff"]
+
+    # 3) Vai trò không có quyền explanations:read (DATA_STEWARD) bị ẩn contributing_factors
+    steward_hdr = _auth_headers(client, "DATA_STEWARD")
+    st_ws = client.get("/api/v1/workspace/queue", headers=steward_hdr).json()
+    assert st_ws["explanations_redacted_for_role"] is True
+    assert st_ws["items"][0]["contributing_factors"] == []
+    assert st_ws["items"][0]["explanations_redacted"] is True
+
+    # 4) 4b Backend guard: ACCEPT với contact_permission_verified=False -> HTTP 400 (kể cả khi contact_attempted=False)
+    sales_hdr = _auth_headers(client, "SALES_READER")
+    bad_accept = client.post(
+        "/api/v1/workspace/review",
+        json={
+            "enquiry_id": "SN-0001",
+            "decision_type": "ACCEPT_PRIORITY",
+            "contact_permission_verified": False,
+            "contact_attempted": False,
+        },
+        headers=sales_hdr,
+    )
+    assert bad_accept.status_code == 400
+
+    bad_accept_alias = client.post(
+        "/api/v1/workspace/review",
+        json={
+            "enquiry_id": "SN-0001",
+            "decision": "ACCEPT",
+            "contact_permission_verified": False,
+        },
+        headers=sales_hdr,
+    )
+    assert bad_accept_alias.status_code == 400
+
+    # Override kèm contact_attempted=True mà contact_permission_verified=False -> HTTP 400
+    bad_ov_contact = client.post(
+        "/api/v1/workspace/override",
+        json={
+            "enquiry_id": "SN-0002",
+            "override_reason_code": "CUSTOMER_URGENT_CALLBACK",
+            "justification": "Khach yeu cau goi lai",
+            "contact_attempted": True,
+            "contact_permission_verified": False,
+        },
+        headers=sales_hdr,
+    )
+    assert bad_ov_contact.status_code == 400
+
+    # Override chỉ xếp lại thứ tự (không liên hệ) vẫn trả 200
+    ok_ov_reorder = client.post(
+        "/api/v1/workspace/override",
+        json={
+            "enquiry_id": "SN-0002",
+            "override_reason_code": "CUSTOMER_URGENT_CALLBACK",
+            "justification": "Sap xep lai thu tu uu tien",
+        },
+        headers=sales_hdr,
+    )
+    assert ok_ov_reorder.status_code == 200
+
+    # 5) 4b & 5a/5b & 3b trên Frontend HTML/JS
+    html = client.get("/").text
+    js = client.get("/app.js").text
+    assert "Thứ hạng ưu tiên không cấp quyền liên hệ — nhân viên phải tự kiểm tra quyền liên hệ gốc (authoritative contact permission) trên CRM trước khi liên hệ." in html
+    assert "btn-prev-page" in html and "btn-next-page" in html and "pagination-info" in html
+    assert "permitted_value" in js and "rule_version" in js and "source_cutoff" in js
+    assert "currentPage" in js and "pageLimit" in js and 'page: "1"' not in js
+
+
+def test_workspace_auto_fallback_on_failed_partial_batch_and_drift(tmp_path: Path, monkeypatch):
+    from src.models.shadow_runner import ensure_batch_run_table
+    from src.monitoring.drift_monitor import ensure_drift_tables
+
+    db_path = tmp_path / "fallback_db.db"
+    _seed_workspace_db(db_path, count=6, urgent_count=0, days_ago_t0=1)
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path))
+
+    # 1) Khi lô mới nhất trong batch_run_logs là FAILED_PARTIAL -> bắt buộc FALLBACK_RULES_BASELINE
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        with conn:
+            ensure_batch_run_table(conn)
+            conn.execute(
+                """
+                INSERT INTO batch_run_logs (
+                    batch_type, model_version, started_at, finished_at, duration_seconds,
+                    total_records, processed_records, failed_records, status, sla_met, error_detail
+                ) VALUES ('SHADOW_SCORING', 'plpt-logreg-v1.0.0', '2026-11-22T08:00:00+07:00',
+                          '2026-11-22T08:01:00+07:00', 60.0, 10, 8, 2, 'FAILED_PARTIAL', 1, 'NaN score')
+                """
+            )
+            conn.commit()
+
+    client = TestClient(app)
+    res_fp = client.get("/api/v1/workspace/queue", headers=_auth_headers(client, "MODEL_REVIEWER"))
+    assert res_fp.status_code == 200
+    assert res_fp.json()["scoring_mode"] == "FALLBACK_RULES_BASELINE"
+
+    # 2) Khi daily_drift_snapshots có recommended_fallback_to_rules=1 -> bắt buộc FALLBACK_RULES_BASELINE
+    db_drift = tmp_path / "drift_fb.db"
+    _seed_workspace_db(db_drift, count=6, urgent_count=0, days_ago_t0=1)
+    monkeypatch.setenv("DATABASE_PATH", str(db_drift))
+    with contextlib.closing(sqlite3.connect(str(db_drift))) as conn:
+        with conn:
+            ensure_drift_tables(conn)
+            conn.execute(
+                """
+                INSERT INTO daily_drift_snapshots (
+                    as_of_date, daily_volume, score_coverage_pct, unscored_count,
+                    missingness_json, missingness_delta_json, source_mix_json, alerts_json,
+                    investigation_triggered, recommended_fallback_to_rules, auto_retrain_allowed, created_at
+                ) VALUES ('2026-11-22', 6, 80.0, 2, '{}', '{}', '{}', '[]', 1, 1, 0, '2026-11-22T08:00:00+07:00')
+                """
+            )
+            conn.commit()
+
+    res_dr = client.get("/api/v1/workspace/queue", headers=_auth_headers(client, "MODEL_REVIEWER"))
+    assert res_dr.status_code == 200
+    assert res_dr.json()["scoring_mode"] == "FALLBACK_RULES_BASELINE"
 
 

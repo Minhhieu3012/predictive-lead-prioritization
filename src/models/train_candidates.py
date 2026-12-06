@@ -21,6 +21,9 @@ MATURE_HORIZON_DAYS = 60
 MIN_G0_TOTAL = 1000
 MIN_G0_POS = 100
 MIN_G0_NEG = 100
+MIN_SEALED_TOTAL = 200
+MIN_SEALED_POS = 40
+MIN_SEALED_NEG = 40
 
 
 class GateG0NotMetError(RuntimeError):
@@ -349,10 +352,13 @@ def train_candidate_models(
     pos_count = int((train_raw["label_norm"] == "POSITIVE").sum())
     neg_count = int((train_raw["label_norm"] == "NEGATIVE").sum())
     total_count = int(len(train_raw))
+    g0_floor_met = (
+        total_count >= MIN_G0_TOTAL
+        and pos_count >= MIN_G0_POS
+        and neg_count >= MIN_G0_NEG
+    )
 
-    if enforce_g0_gate and (
-        total_count < MIN_G0_TOTAL or pos_count < MIN_G0_POS or neg_count < MIN_G0_NEG
-    ):
+    if enforce_g0_gate and not g0_floor_met:
         raise GateG0NotMetError(
             f"Gate G0 floor not met: total={total_count} (min {MIN_G0_TOTAL}), "
             f"pos={pos_count} (min {MIN_G0_POS}), neg={neg_count} (min {MIN_G0_NEG})."
@@ -366,6 +372,14 @@ def train_candidate_models(
     logreg = RegularizedLogisticRegressionModel(c_reg=1.0, max_iter=1000, random_state=42).fit(x_train, y_train)
     dtree = ShallowDecisionTreeModel(max_depth=4, min_samples_leaf=20, random_state=42).fit(x_train, y_train)
 
+    train_cohort_counts = {
+        "total": total_count,
+        "positive": pos_count,
+        "negative": neg_count,
+        "mature_horizon_days": MATURE_HORIZON_DAYS,
+        "g0_floor_met": g0_floor_met,
+    }
+
     manifest = {
         "model_version": model_version,
         "candidate_type": "REGULARIZED_LOGISTIC_REGRESSION",
@@ -376,6 +390,7 @@ def train_candidate_models(
         "training_row_count": total_count,
         "positive_count": pos_count,
         "negative_count": neg_count,
+        "train_cohort_counts": train_cohort_counts,
         "data_origin": data_origin,
         "feature_columns_used": feature_cols,
         "feature_dictionary_hash": get_feature_dictionary_hash(feature_cols),
@@ -471,27 +486,119 @@ def split_training_and_sealed_cohort(
     outcomes_df: pd.DataFrame,
     *,
     training_cutoff_t0: str,
-    train_target_count: int = 1000,
-    sealed_test_count: int = 200,
+    train_target_count: int | None = 1000,
+    sealed_test_count: int | None = 200,
+    enforce_floors: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    PLPT-63: Tách chuẩn 1.000 hồ sơ TRAINING_CANDIDATE (<= cutoff) và 200 SEALED_LATER_TEST (> cutoff)
-    theo đúng trình tự thời gian t0_time, không chồng lấn.
+    PLPT-63 / 1b: Tách phân vùng TRAINING_CANDIDATE (<= cutoff - 60d, đã chín nhãn) và
+    SEALED_LATER_TEST (> cutoff) theo đúng trình tự thời gian t0_time, không chồng lấn.
+    - KHÔNG lọc bỏ các dòng nhãn UNKNOWN khỏi SEALED_LATER_TEST để bảo toàn tỷ lệ tự nhiên
+      (natural prevalence) và độ phủ nhãn thực tế.
+    - Ghi nhận đầy đủ metadata sàn mẫu tối thiểu (train_floor_met, sealed_floor_met,
+      natural_prevalence_preserved) vào DataFrame.attrs["split_metadata"].
     """
     cutoff_dt = _parse_iso(training_cutoff_t0)
     if cutoff_dt is None:
         raise ValueError(f"Invalid training_cutoff_t0: {training_cutoff_t0}")
 
     train_mature = filter_mature_training_rows(enquiries_df, outcomes_df, training_cutoff_t0)
-    train_mature = train_mature.sort_values("t0_time").head(train_target_count).copy()
+    if not train_mature.empty:
+        train_mature = train_mature.copy()
+        train_mature["_t0_utc_sort"] = [
+            _parse_iso(t).astimezone(timezone.utc).timestamp() if _parse_iso(t) is not None else float("inf")
+            for t in train_mature["t0_time"]
+        ]
+        train_mature = train_mature.sort_values(
+            by=["_t0_utc_sort", "enquiry_id"], ascending=[True, True], kind="mergesort"
+        ).drop(columns=["_t0_utc_sort"])
+        if train_target_count is not None:
+            train_mature = train_mature.head(train_target_count).copy()
+    else:
+        train_mature = train_mature.copy()
     train_mature["cohort_split"] = "TRAINING_CANDIDATE"
 
-    merged = enquiries_df.merge(outcomes_df[["enquiry_id", "label"]], on="enquiry_id", how="inner")
+    # Bảo toàn toàn bộ hồ sơ sau cutoff (bao gồm nhãn UNKNOWN / chưa có outcome) để giữ natural prevalence
+    out_cols = outcomes_df[["enquiry_id", "label"]].drop_duplicates(subset=["enquiry_id"], keep="first")
+    merged = enquiries_df.merge(out_cols, on="enquiry_id", how="left")
+    merged["label"] = merged["label"].fillna("UNKNOWN")
     merged["label_norm"] = merged["label"].astype(str).str.strip().str.upper()
-    merged = merged[merged["label_norm"].isin({"POSITIVE", "NEGATIVE"})].copy()
-    t0_series = pd.to_datetime(merged["t0_time"], errors="coerce", utc=True)
-    cutoff_utc = pd.Timestamp(cutoff_dt).tz_convert("UTC")
-    later = merged[t0_series > cutoff_utc].sort_values("t0_time").head(sealed_test_count).copy()
+    merged.loc[~merged["label_norm"].isin({"POSITIVE", "NEGATIVE"}), "label_norm"] = "UNKNOWN"
+
+    cutoff_utc_ts = cutoff_dt.astimezone(timezone.utc).timestamp()
+    t0_utc_ts = [
+        _parse_iso(t).astimezone(timezone.utc).timestamp() if _parse_iso(t) is not None else float("nan")
+        for t in merged["t0_time"]
+    ]
+    merged["_t0_utc_sort"] = t0_utc_ts
+    later = merged[merged["_t0_utc_sort"].notna() & (merged["_t0_utc_sort"] > cutoff_utc_ts)].copy()
+    if not later.empty:
+        later = later.sort_values(
+            by=["_t0_utc_sort", "enquiry_id"], ascending=[True, True], kind="mergesort"
+        )
+        if sealed_test_count is not None:
+            later = later.head(sealed_test_count).copy()
+    later = later.drop(columns=["_t0_utc_sort"])
     later["cohort_split"] = "SEALED_LATER_TEST"
+
+    train_total = int(len(train_mature))
+    train_pos = int((train_mature["label_norm"] == "POSITIVE").sum()) if train_total > 0 else 0
+    train_neg = int((train_mature["label_norm"] == "NEGATIVE").sum()) if train_total > 0 else 0
+    train_floor_met = (
+        train_total >= MIN_G0_TOTAL
+        and train_pos >= MIN_G0_POS
+        and train_neg >= MIN_G0_NEG
+    )
+
+    sealed_total = int(len(later))
+    sealed_pos = int((later["label_norm"] == "POSITIVE").sum()) if sealed_total > 0 else 0
+    sealed_neg = int((later["label_norm"] == "NEGATIVE").sum()) if sealed_total > 0 else 0
+    sealed_unk = int((later["label_norm"] == "UNKNOWN").sum()) if sealed_total > 0 else 0
+    sealed_floor_met = (
+        sealed_total >= MIN_SEALED_TOTAL
+        and sealed_pos >= MIN_SEALED_POS
+        and sealed_neg >= MIN_SEALED_NEG
+    )
+    sealed_cov_pct = (
+        round(((sealed_pos + sealed_neg) / sealed_total) * 100.0, 2) if sealed_total > 0 else 0.0
+    )
+
+    split_metadata = {
+        "training_cutoff_t0": training_cutoff_t0,
+        "mature_horizon_days": MATURE_HORIZON_DAYS,
+        "train_floor_met": train_floor_met,
+        "sealed_floor_met": sealed_floor_met,
+        "natural_prevalence_preserved": True,
+        "train_cohort_counts": {
+            "total": train_total,
+            "positive": train_pos,
+            "negative": train_neg,
+            "mature_horizon_days": MATURE_HORIZON_DAYS,
+            "g0_floor_met": train_floor_met,
+        },
+        "sealed_cohort_counts": {
+            "total": sealed_total,
+            "positive": sealed_pos,
+            "negative": sealed_neg,
+            "unknown": sealed_unk,
+            "outcome_coverage_pct": sealed_cov_pct,
+            "sealed_floor_met": sealed_floor_met,
+        },
+    }
+    train_mature.attrs["split_metadata"] = split_metadata
+    later.attrs["split_metadata"] = split_metadata
+    train_mature.attrs["train_floor_met"] = train_floor_met
+    train_mature.attrs["sealed_floor_met"] = sealed_floor_met
+    train_mature.attrs["natural_prevalence_preserved"] = True
+    later.attrs["train_floor_met"] = train_floor_met
+    later.attrs["sealed_floor_met"] = sealed_floor_met
+    later.attrs["natural_prevalence_preserved"] = True
+
+    if enforce_floors and not (train_floor_met and sealed_floor_met):
+        raise GateG0NotMetError(
+            f"Cohort floors not met: train=({train_total}/{train_pos}P/{train_neg}N, met={train_floor_met}), "
+            f"sealed=({sealed_total}/{sealed_pos}P/{sealed_neg}N/{sealed_unk}U, met={sealed_floor_met})."
+        )
+
     return train_mature, later
 

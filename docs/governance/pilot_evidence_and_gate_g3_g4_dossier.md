@@ -19,4 +19,8 @@
 
 1. Mọi chỉ số độ chính xác, giảm công sức thử nghiệm hoặc độ trễ đo được trong bản đóng gói này được sinh từ **dữ liệu giả lập `SYNTHETIC`** (`scripts/dev/generate_synthetic_data.py`).
 2. Cải thiện thứ hạng ngoại tuyến (offline lift) **không** đồng nghĩa quan hệ nhân quả về doanh thu bán hàng (`causal revenue`).
-3. Trước khi chuyển sang `REAL` và mở rộng đầu tư, bắt buộc hoàn tất ký duyệt pháp lý Việt Nam (`docs/governance/vietnam_compliance_and_subprocessor_dossier.md`), khóa bí mật `SESSION_SECRET_KEY` thật và thu thập đủ cohort 60 ngày theo [`docs/governance/60_day_outcome_followup_plan.md`](60_day_outcome_followup_plan.md).
+3. Trước khi chuyển sang `REAL` và mở rộng đầu tư, bắt buộc hoàn tất 4 điều kiện tiên quyết vận hành thực tế tại SongNhat (chi tiết tại [`gate_g1_g3_operational_limitations.md`](gate_g1_g3_operational_limitations.md) và trường `external_prerequisites_and_limitations` trong [`gate_g3_g4_evidence_dossier.json`](../../artifacts/gate_g3/gate_g3_g4_evidence_dossier.json)):
+   - Dữ liệu thật (`REAL`) chín 60 ngày đạt sàn tối thiểu (`>= 1.000` train `>= 100P/100N`; `>= 200` test nối tiếp `>= 40P/40N`) — hiện khóa cứng `FALLBACK_RULES_BASELINE` trên `SYNTHETIC_ONLY`.
+   - Đủ `>= 20 ngày làm việc` Pilot vận hành thực tế sau Gate G2 kèm `baseline_on_time_rate` thật để đo `effort_reduction_pct >= 20%` và `due_date_non_inferior` (`PENDING_REAL_PILOT_BASELINE`), sau đó hoàn tất theo dõi 60 ngày theo [`60_day_outcome_followup_plan.md`](60_day_outcome_followup_plan.md).
+   - Chữ ký hoàn tất đào tạo 20 nhân sự SongNhat ([`gate_g2_user_training_signoff.md`](../../artifacts/gate_g2/gate_g2_user_training_signoff.md)) và phê duyệt Pháp lý nội bộ SongNhat ([`vietnam_compliance_and_subprocessor_dossier.md`](vietnam_compliance_and_subprocessor_dossier.md)).
+   - Triển khai hạ tầng Cloud vùng Việt Nam, danh sách Subprocessor thực tế và khóa bí mật `SESSION_SECRET_KEY` sản xuất khi SongNhat ký hợp đồng hạ tầng.

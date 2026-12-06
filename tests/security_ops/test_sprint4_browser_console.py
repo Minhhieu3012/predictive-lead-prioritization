@@ -88,7 +88,9 @@ def test_sprint4_browser_console_end_to_end_and_security_guards(tmp_path: Path, 
     r_ready = client.get("/api/v1/admin/security-readiness", headers=admin_hdr)
     assert r_ready.status_code == 200
     assert len(r_ready.json()["vn_legal_compliance"]["instruments"]) == 6
-    assert r_ready.json()["sales_training_status"]["status"] == "COMPLETED_PILOT_BRIEFING"
+    assert r_ready.json()["sales_training_status"]["status"] == "PENDING_TRAINING_SIGNOFF"
+    assert r_ready.json()["sales_training_status"]["completed_date"] is None
+    assert r_ready.json()["sales_training_status"]["signoff_artifact"] == "artifacts/gate_g2/gate_g2_user_training_signoff.md"
 
     # 4) Bước 2.2 (PLPT-56): Chạy Shadow Batch có kiểm toán -> Shadow Summary & Fallback
     r_sb = client.post("/api/v1/dev-sandbox/run-shadow-batch", headers=admin_hdr, json={})
@@ -173,12 +175,21 @@ def test_sprint4_browser_console_end_to_end_and_security_guards(tmp_path: Path, 
     assert ov["env_example"]["all_required_present"] is True
     assert ov["security"]["revoked_sessions_count"] >= 1
     assert ov["security"]["security_audit_logs_count"] >= 1
+    assert ov["security"]["audit_logs_redacted_for_role"] is False
     assert ov["security"]["active_incident_hold"] is None
     assert ov["shadow"]["manifest_serving_mode_locked"] == "RULES_BASELINE"
     assert ov["pilot"]["conflicting_accounts"] == 0
     assert ov["pilot"]["pilot_assignments_count"] >= 1
     assert ov["pilot"]["exposure_logs_count"] == 2
     assert ov["drift"]["drift_investigation_alerts_count"] >= 2
+
+    # 7b) SUPERVISOR không thấy security_audit_logs_preview và bị 403 trên run-shadow-batch
+    sup_hdr = _login(client, "sup_s4", "SUPERVISOR")
+    r_sup_ov = client.get("/api/v1/sprint4/overview", headers=sup_hdr)
+    assert r_sup_ov.status_code == 200
+    assert r_sup_ov.json()["security"]["security_audit_logs_preview"] == []
+    assert r_sup_ov.json()["security"]["audit_logs_redacted_for_role"] is True
+    assert client.post("/api/v1/dev-sandbox/run-shadow-batch", headers=sup_hdr, json={}).status_code == 403
 
     # 8) Allowlist validation & SEC-06 ENV_MODE=production chặn cứng 403
     assert (

@@ -5,9 +5,16 @@
   "random_seed": 42,
   "training_cutoff_t0": "2026-08-31T23:59:59+07:00",
   "mature_horizon_days": 60,
-  "training_row_count": 1200,
-  "positive_count": 200,
-  "negative_count": 1000,
+  "training_row_count": 1162,
+  "positive_count": 192,
+  "negative_count": 970,
+  "train_cohort_counts": {
+    "total": 1162,
+    "positive": 192,
+    "negative": 970,
+    "mature_horizon_days": 60,
+    "g0_floor_met": true
+  },
   "data_origin": "SYNTHETIC",
   "feature_columns_used": [
     "product_family",
@@ -25,7 +32,7 @@
     "account_history_status"
   ],
   "feature_dictionary_hash": "sha256:36dcb7f630e034e296b268a9e50eb400",
-  "preprocessor_hash": "sha256:d57450c7f3b3f1c44ab8fde0524d0f86",
+  "preprocessor_hash": "sha256:0d948bdb6e1dab3bfd67e6d93dbf40c4",
   "numerical_tolerance": 1e-06,
   "approval_status": "PENDING_GATE_G1_REVIEW",
   "serving_mode_locked": "RULES_BASELINE"

@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -20,7 +21,13 @@ from src.models.shadow_runner import (
 from src.models.train_candidates import train_candidate_models
 from src.monitoring.drift_monitor import ensure_drift_tables
 from src.pilot.pilot_tracker import ensure_pilot_tables
-from src.security.auth import AuthContext, ensure_auth_tables, get_env_mode, record_security_audit_log
+from src.security.auth import (
+    AuthContext,
+    ensure_auth_tables,
+    get_env_mode,
+    get_session_secret_key,
+    record_security_audit_log,
+)
 from src.security.incident_hold import ensure_incident_tables, get_active_incident_hold
 from src.security.rbac import is_rbac_enforced_on_v1, require_roles
 from src.services.queue_service import (
@@ -105,6 +112,37 @@ ALLOWED_SPRINT4_CHECKS: dict[str, dict[str, Any]] = {
 }
 
 router = APIRouter(tags=["Sprint 4 Security & Ops Console"])
+
+_AUDIT_PII_PATTERNS = (
+    (re.compile(r"Bearer\s+[A-Za-z0-9._-]+", re.IGNORECASE), "Bearer [REDACTED]"),
+    (re.compile(r"sn1\.[A-Za-z0-9_-]+\.[0-9a-fA-F]+"), "[REDACTED_SESSION_TOKEN]"),
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[REDACTED_EMAIL]"),
+    (re.compile(r"(?:\+?84|0)[0-9\s.-]{8,13}"), "[REDACTED_PHONE]"),
+)
+_AUDIT_SENSITIVE_KEYS = ("secret", "password", "token", "phone", "email", "_do_not_use")
+
+
+def _sanitize_overview_audit_row(evt: dict[str, Any]) -> dict[str, Any]:
+    secret_val = ""
+    try:
+        secret_val = get_session_secret_key()
+    except RuntimeError:
+        secret_val = ""
+    cleaned: dict[str, Any] = {}
+    for k, v in evt.items():
+        kl = str(k).lower()
+        if any(tok in kl for tok in _AUDIT_SENSITIVE_KEYS):
+            cleaned[k] = "[REDACTED]"
+        elif isinstance(v, str):
+            text = v
+            for pat, repl in _AUDIT_PII_PATTERNS:
+                text = pat.sub(repl, text)
+            if secret_val and secret_val in text:
+                text = text.replace(secret_val, "[REDACTED_SECRET]")
+            cleaned[k] = text
+        else:
+            cleaned[k] = v
+    return cleaned
 
 
 def _require_dev_mode() -> None:
@@ -251,17 +289,21 @@ def get_sprint4_overview(
             ]
 
             audit_count = _count_table(conn, "security_audit_logs")
-            audit_preview = [
-                dict(r)
-                for r in conn.execute(
-                    """
-                    SELECT id, event_type, user_id, role, endpoint, status_code, detail, created_at
-                    FROM security_audit_logs
-                    ORDER BY id DESC
-                    LIMIT 15
-                    """
-                ).fetchall()
-            ]
+            can_read_audit_logs = (_auth is None) or (_auth.role in {"ADMINISTRATOR", "MODEL_REVIEWER"})
+            if can_read_audit_logs:
+                audit_preview = [
+                    _sanitize_overview_audit_row(dict(r))
+                    for r in conn.execute(
+                        """
+                        SELECT id, event_type, user_id, role, endpoint, status_code, detail, created_at
+                        FROM security_audit_logs
+                        ORDER BY id DESC
+                        LIMIT 15
+                        """
+                    ).fetchall()
+                ]
+            else:
+                audit_preview = []
 
             incident_history = [
                 dict(r)
@@ -384,9 +426,13 @@ def get_sprint4_overview(
         except (OSError, json.JSONDecodeError):
             manifest_serving_locked = None
 
+    can_read_audit_logs = (_auth is None) or (_auth.role in {"ADMINISTRATOR", "MODEL_REVIEWER"})
+    audit_logs_redacted_for_role = not can_read_audit_logs
+
     return {
         "env_mode": get_env_mode(),
         "dev_sandbox_enabled": get_env_mode() == "development",
+        "audit_logs_redacted_for_role": audit_logs_redacted_for_role,
         "freshness": {
             "source_age_hours": source_age_hours,
             "stale_locked": stale_locked,
@@ -399,7 +445,8 @@ def get_sprint4_overview(
             "revoked_sessions_count": revoked_count,
             "revoked_sessions_preview": revoked_preview,
             "security_audit_logs_count": audit_count,
-            "security_audit_logs_preview": audit_preview,
+            "security_audit_logs_preview": audit_preview if can_read_audit_logs else [],
+            "audit_logs_redacted_for_role": audit_logs_redacted_for_role,
         },
         "shadow": {
             "shadow_score_logs_count": shadow_count,
@@ -431,7 +478,7 @@ def dev_run_shadow_batch(
     payload: dict[str, Any] = Body(default={}),
     auth: AuthContext | None = Depends(
         require_roles(
-            {"SUPERVISOR", "MODEL_REVIEWER", "ADMINISTRATOR"},
+            {"MODEL_REVIEWER", "ADMINISTRATOR"},
             enforce_flag_fn=is_rbac_enforced_on_v1,
         )
     ),

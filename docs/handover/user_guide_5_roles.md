@@ -4,6 +4,30 @@ Hệ thống áp dụng xác thực phiên HMAC-SHA256 (`POST /auth/login`), gi�
 
 ---
 
+## 0. Nguyên tắc Diễn giải Điểm số & Ranh giới Quyền hạn Bắt buộc (`MOD 05`, `USR 04`, `USR 05`, Gate G2)
+
+> **Đồng bộ 100% với Biên bản Xác nhận Đào tạo Gate G2 ([`gate_g2_user_training_signoff.md`](../../artifacts/gate_g2/gate_g2_user_training_signoff.md)):** Mọi người dùng trong 5 vai trò RBAC bắt buộc nắm vững sự khác biệt giữa 3 khái niệm hiển thị trên Workspace và ranh giới quyền hạn nghiệp vụ trước khi thao tác:
+
+### A. Phân biệt Thứ hạng ưu tiên (`Ordinal Rank`), Xác suất (`Probability`) và Điểm quy tắc (`Rules Score`)
+
+| Khái niệm hiển thị | Bản chất kỹ thuật & Ý nghĩa sử dụng | Cảnh báo chống hiểu sai |
+| :--- | :--- | :--- |
+| **Thứ hạng ưu tiên (`Ordinal Rank` — `model_rank` / `final_work_order`)** | Vị trí sắp xếp tương đối (`#1, #2, ...`) trong danh sách hồ sơ của ngày làm việc theo công suất `K` (`final_work_order` đã áp đặt tầng bắt buộc `TIER_0` và suất khám phá 10% lên trên `model_rank`). | Thứ hạng ưu tiên **chỉ dùng để sắp thứ tự rà soát nội bộ**; **không** phải xác suất chốt đơn tuyệt đối và **không** chứng minh quan hệ nhân quả về doanh thu (*offline lift != causal revenue*). |
+| **Xác suất hiệu chuẩn (`Probability` — chỉ bật nếu qua Gate G1 `REAL`)** | Ước lượng xác suất đạt chuẩn Rubric trong đúng khung **60 ngày dương lịch**, chỉ được phép hiển thị khi mô hình vượt qua Gate G1 trên dữ liệu thật và kèm kiểm định hiệu chuẩn (`Brier skill` & `reliability plots`). | Khi hệ thống đang ở chế độ `RULES_BASELINE`, **không hiển thị** xác suất chốt đơn; không tự quy đổi thứ hạng hoặc điểm quy tắc sang phần trăm `%` cơ hội thắng. |
+| **Điểm quy tắc (`Rules Score` — đơn vị `points`, thang `0–100`)** | Điểm tổng hợp minh bạch từ 4 tiêu chí nghiệp vụ (`product_fit`, `spec_completeness`, `enquiry_age`, `sla_urgency`, phiên bản `rules-baseline-v1.0.0`), luôn là đường ray mặc định & fallback an toàn. | Điểm `80` nghĩa là **80 điểm quy tắc** (*80 points*), **TUYỆT ĐỐI KHÔNG** có nghĩa là `80%` xác suất chốt đơn hay `80%` cơ hội thắng. |
+
+### B. Ranh giới Quyền hạn & Nghĩa vụ Xác minh Quyền Liên hệ Gốc (`USR 04`, `USR 05`)
+
+1. **Hệ thống KHÔNG cấp quyền nghiệp vụ hay thương mại:** Thứ hạng ưu tiên, điểm quy tắc hoặc xác suất **KHÔNG cấp quyền định giá, KHÔNG cấp quyền phê duyệt tín dụng, KHÔNG cấp quyền ký hợp đồng và KHÔNG cấp quyền liên hệ khách hàng**. Hệ thống chỉ là công cụ hỗ trợ ra quyết định nội bộ (*Human-in-the-loop*), tuyệt đối không tự động gọi điện/nhắn tin/gửi email hay ghi đè CRM gốc.
+2. **Bắt buộc tự kiểm tra quyền liên hệ gốc (*Authoritative Contact Permission*) trên CRM:** Trước khi thực hiện bất kỳ thao tác liên hệ khách hàng nào (kể cả khi hồ sơ đứng vị trí `#1` trên hàng đợi), nhân viên Kinh doanh **bắt buộc tự kiểm tra lý do xếp hạng, thông tin còn thiếu và xác minh quyền liên hệ gốc hợp pháp trên hệ thống CRM chuẩn của SongNhat**, sau đó mới xác nhận cờ `contact_permission_verified = true` trên Workspace.
+3. **Xử lý `Unscored`, `Overdue 2BD`, `Override` và `HOLD_STALE_DATA`:**
+   - Không tự ý bỏ qua hồ sơ `unscored` hoặc hồ sơ nằm ngoài `Top-K` (`include_overflow=true`).
+   - `SUPERVISOR` rà soát mọi hồ sơ quá hạn `2 ngày làm việc` (`is_overdue_2bd`) chưa có lần duyệt đầu tiên.
+   - Ghi đè thứ tự (`OVERRIDE_PRIORITY`) bắt buộc chọn mã lý do & giải trình; nhật ký ghi đè (`staff_override_logs`) chỉ là phản hồi vận hành, **không bao giờ** được dùng làm nhãn huấn luyện (`USR 06`).
+   - Khi phát hiện yêu cầu ngừng liên hệ hoặc sự cố dữ liệu quá hạn 24 giờ (`HOLD_STALE_DATA`), thực hiện chặn khẩn cấp tại chỗ và báo cáo theo quy trình sự cố **4 giờ trôi qua (`SEC 08`)**.
+
+---
+
 ## 1. `SALES_READER` (Nhân viên Kinh doanh)
 - **Phạm vi dữ liệu:** Chỉ xem các hồ sơ thuộc `team_id` và `assigned_accounts` được gán.
 - **Thao tác chính:**

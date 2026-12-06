@@ -5,6 +5,7 @@ import csv
 from datetime import date, datetime, timedelta, timezone
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import random
@@ -21,7 +22,9 @@ from src.models.serving_router import (
 )
 from src.security.auth import filter_records_by_auth_scope
 from src.security.incident_hold import get_active_incident_hold
+from src.security.rbac import has_permission
 from src.rules.rules_engine import (
+    RULE_VERSION,
     RULES_LABEL,
     _parse_date,
     _parse_datetime,
@@ -84,7 +87,58 @@ _SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, str, int, str, int], list[dict[s
 
 def _get_wal_mtime_ns(db_file: Path) -> int:
     wal_file = Path(f"{db_file}-wal")
-    return int(wal_file.stat().st_mtime_ns) if wal_file.exists() else 0
+    try:
+        return int(wal_file.stat().st_mtime_ns)
+    except (FileNotFoundError, OSError):
+        return 0
+
+
+def _get_latest_drift_fallback_triggered(db_path: Path) -> bool:
+    if not db_path.exists():
+        return False
+    try:
+        with contextlib.closing(_connect_sqlite(db_path)) as conn:
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_drift_snapshots'"
+            ).fetchone()
+            if not has_tbl:
+                return False
+            row = conn.execute(
+                "SELECT recommended_fallback_to_rules FROM daily_drift_snapshots ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            return bool(row and row[0])
+    except sqlite3.Error:
+        return False
+
+
+def resolve_workspace_serving_route(
+    db_path: Path,
+    *,
+    incident_hold_active: bool = False,
+):
+    """Định tuyến phục vụ kèm kiểm tra trạng thái batch FAILED_PARTIAL và drift fallback từ DB."""
+    project_root = Path(__file__).resolve().parents[2]
+    gate_g1_path = project_root / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
+    manifest_path = project_root / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+    drift_fallback = _get_latest_drift_fallback_triggered(db_path)
+
+    return resolve_serving_route(
+        gate_g1_report=gate_g1_path if gate_g1_path.exists() else None,
+        manifest=manifest_path if manifest_path.exists() else None,
+        incident_hold_active=incident_hold_active,
+        drift_fallback_triggered=drift_fallback,
+        db_path=db_path,
+    )
+
+
+def _build_pagination(page: int, limit: int, total: int) -> tuple[int, dict[str, int]]:
+    total_pages = math.ceil(total / limit) if total > 0 else 0
+    return total_pages, {
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "total_pages": total_pages,
+    }
 
 
 def _connect_sqlite(db_path: str | Path) -> sqlite3.Connection:
@@ -238,19 +292,15 @@ def read_quarantine_records() -> list[dict[str, Any]]:
     return records
 
 
-def load_enquiries_and_meta(now: datetime | None = None) -> tuple[
-    list[dict[str, Any]],
-    set[str],
-    set[str],
-    float | None,
-    set[str],
-    set[str],
-    int,
-]:
+def load_enquiries_and_meta(
+    now: datetime | None = None,
+    *,
+    include_cutoff: bool = False,
+) -> tuple[Any, ...]:
     """
     Đọc clean_enquiries (hoặc fallback raw_enquiries), loại bỏ Closed/withdrawn,
     lấy blocked_accounts, reviewed_enquiries, overridden_enquiries, steward_review_count,
-    và tính source_age_hours.
+    và tính source_age_hours (cùng source_cutoff ISO khi include_cutoff=True).
     """
     db_path = get_db_path()
     if not db_path.exists():
@@ -270,6 +320,8 @@ def load_enquiries_and_meta(now: datetime | None = None) -> tuple[
 
             table_name = "clean_enquiries" if has_clean else ("raw_enquiries" if has_raw else None)
             if table_name is None:
+                if include_cutoff:
+                    return [], set(), set(), None, set(), set(), 0, None
                 return [], set(), set(), None, set(), set(), 0
 
             cursor.execute(
@@ -332,9 +384,23 @@ def load_enquiries_and_meta(now: datetime | None = None) -> tuple[
 
             if not enquiries or has_unverified_extraction or latest_ext is None:
                 age_hours: float | None = None
+                source_cutoff: str | None = None
             else:
                 now_vn = now or datetime.now(VN_TZ)
                 age_hours = max(0.0, round((now_vn - latest_ext).total_seconds() / 3600.0, 2))
+                source_cutoff = latest_ext.astimezone(VN_TZ).replace(microsecond=0).isoformat()
+
+            if include_cutoff:
+                return (
+                    enquiries,
+                    blocked_enquiries,
+                    blocked_accounts,
+                    age_hours,
+                    reviewed_enquiries,
+                    overridden_enquiries,
+                    steward_count,
+                    source_cutoff,
+                )
 
             return (
                 enquiries,
@@ -730,17 +796,20 @@ def build_workspace_queue_payload(
         reviewed_enquiries,
         overridden_enquiries,
         steward_count,
-    ) = load_enquiries_and_meta(now=now_vn)
+        source_cutoff,
+    ) = load_enquiries_and_meta(now=now_vn, include_cutoff=True)
     k = capacity_k if capacity_k is not None else get_daily_capacity_k()
-    active_hold = get_active_incident_hold(get_db_path())
-    gate_g1_path = Path(__file__).resolve().parents[2] / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
-    manifest_path = Path(__file__).resolve().parents[2] / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
-    route_decision = resolve_serving_route(
-        gate_g1_report=gate_g1_path if gate_g1_path.exists() else None,
-        manifest=manifest_path if manifest_path.exists() else None,
+    db_file = get_db_path()
+    active_hold = get_active_incident_hold(db_file)
+    route_decision = resolve_workspace_serving_route(
+        db_file,
         incident_hold_active=active_hold is not None,
     )
     scoring_mode = route_decision.active_mode
+    rule_version = RULE_VERSION
+    model_version = route_decision.model_version
+    can_read_explanations = True if not auth_role else has_permission(auth_role, "explanations:read")
+    explanations_redacted_for_role = not can_read_explanations
     quarantine_count = count_quarantine_rows()
 
     is_stale = (active_hold is not None) or (source_age_hours is None) or (source_age_hours > STALE_HOLD_HOURS)
@@ -763,7 +832,14 @@ def build_workspace_queue_payload(
     cohort_id = now_vn.strftime("%Y-%m-%d")
 
     if view == "quarantine":
-        q_records = read_quarantine_records()
+        # Chặn IDOR trên nhánh quarantine: lọc theo auth scope TRƯỚC khi tìm kiếm, phân trang và trả về
+        q_records = filter_records_by_auth_scope(
+            read_quarantine_records(),
+            role=auth_role,
+            team_id=auth_team_id,
+            assigned_accounts=auth_assigned_accounts,
+        )
+        scoped_q_count = len(q_records)
         if query_text:
             needle = strip_vietnamese_diacritics(query_text)
             q_records = [
@@ -772,6 +848,8 @@ def build_workspace_queue_payload(
             ]
         start = (page - 1) * limit
         paged = q_records[start : start + limit]
+        q_total = len(q_records)
+        q_total_pages, q_pagination = _build_pagination(page, limit, q_total)
         return {
             "status": status,
             "locked": is_stale,
@@ -779,6 +857,10 @@ def build_workspace_queue_payload(
             "view": "quarantine",
             "cohort_id": cohort_id,
             "scoring_mode": scoring_mode,
+            "rule_version": rule_version,
+            "model_version": model_version,
+            "source_cutoff": source_cutoff,
+            "explanations_redacted_for_role": explanations_redacted_for_role,
             "snapshot_age_hours": source_age_hours,
             "capacity_k": k,
             "exploration_slots_allocated": 0,
@@ -788,11 +870,13 @@ def build_workspace_queue_payload(
             "capacity_exceeded_by": 0,
             "overdue_2bd_count": 0,
             "is_overloaded": False,
-            "quarantine_count": quarantine_count,
+            "quarantine_count": scoped_q_count,
             "steward_review_count": steward_count,
-            "total": len(q_records),
+            "total": q_total,
             "page": page,
             "limit": limit,
+            "total_pages": q_total_pages,
+            "pagination": q_pagination,
             "items": paged,
         }
 
@@ -816,11 +900,13 @@ def build_workspace_queue_payload(
         if enq_id:
             enq_by_id[enq_id] = row
 
-    db_file = get_db_path()
-    db_stat = db_file.stat() if db_file.exists() else None
+    try:
+        db_mtime_ns = int(db_file.stat().st_mtime_ns)
+    except (FileNotFoundError, OSError):
+        db_mtime_ns = 0
     cache_key = (
         str(db_file),
-        int(db_stat.st_mtime_ns) if db_stat else 0,
+        db_mtime_ns,
         _get_wal_mtime_ns(db_file),
         now_vn.date().isoformat(),
         len(unblocked_enquiries),
@@ -913,12 +999,18 @@ def build_workspace_queue_payload(
                 scoring_mode,
                 cohort_id,
                 overridden_enquiries,
+                rule_version=rule_version,
+                model_version=model_version,
+                source_cutoff=source_cutoff,
+                include_explanations=can_read_explanations,
             )
             for entry in unscored_entries
         ]
         if query_text:
             unscored_items = _filter_by_vn_query(unscored_items, query_text)
         start = (page - 1) * limit
+        unsc_total = len(unscored_items)
+        unsc_total_pages, unsc_pagination = _build_pagination(page, limit, unsc_total)
         return {
             "status": status,
             "locked": is_stale,
@@ -926,6 +1018,10 @@ def build_workspace_queue_payload(
             "view": "unscored",
             "cohort_id": cohort_id,
             "scoring_mode": scoring_mode,
+            "rule_version": rule_version,
+            "model_version": model_version,
+            "source_cutoff": source_cutoff,
+            "explanations_redacted_for_role": explanations_redacted_for_role,
             "snapshot_age_hours": source_age_hours,
             "capacity_k": k,
             "exploration_slots_allocated": 0,
@@ -937,9 +1033,11 @@ def build_workspace_queue_payload(
             "is_overloaded": is_overloaded,
             "quarantine_count": quarantine_count,
             "steward_review_count": steward_count,
-            "total": len(unscored_items),
+            "total": unsc_total,
             "page": page,
             "limit": limit,
+            "total_pages": unsc_total_pages,
+            "pagination": unsc_pagination,
             "items": [] if is_stale else unscored_items[start : start + limit],
         }
 
@@ -967,6 +1065,10 @@ def build_workspace_queue_payload(
             scoring_mode,
             cohort_id,
             overridden_enquiries,
+            rule_version=rule_version,
+            model_version=model_version,
+            source_cutoff=source_cutoff,
+            include_explanations=can_read_explanations,
         )
         for entry in active_display
     ]
@@ -976,6 +1078,8 @@ def build_workspace_queue_payload(
 
     start = (page - 1) * limit
     paged_items = [] if is_stale else formatted_items[start : start + limit]
+    active_total = len(formatted_items) if not is_stale else 0
+    active_total_pages, active_pagination = _build_pagination(page, limit, active_total)
 
     return {
         "status": status,
@@ -984,6 +1088,10 @@ def build_workspace_queue_payload(
         "view": "active",
         "cohort_id": cohort_id,
         "scoring_mode": scoring_mode,
+        "rule_version": rule_version,
+        "model_version": model_version,
+        "source_cutoff": source_cutoff,
+        "explanations_redacted_for_role": explanations_redacted_for_role,
         "snapshot_age_hours": source_age_hours,
         "capacity_k": k,
         "exploration_slots_allocated": explore_count if not is_stale else 0,
@@ -995,11 +1103,68 @@ def build_workspace_queue_payload(
         "is_overloaded": is_overloaded,
         "quarantine_count": quarantine_count,
         "steward_review_count": steward_count,
-        "total": len(formatted_items) if not is_stale else 0,
+        "total": active_total,
         "page": page,
         "limit": limit,
+        "total_pages": active_total_pages,
+        "pagination": active_pagination,
         "items": paged_items,
     }
+
+
+def _build_contributing_factors(
+    entry: dict[str, Any],
+    raw_row: dict[str, Any],
+) -> list[dict[str, Any]]:
+    src_ts = str(raw_row.get("feature_event_time") or entry.get("t0_time") or "")
+    factors: list[dict[str, Any]] = []
+
+    for r_text in list(entry.get("reasons") or []):
+        if len(factors) >= 3:
+            break
+        if str(r_text).startswith("[TIER 0]"):
+            if "Thay the khan cap" in str(r_text):
+                feat = "is_urgent_replacement"
+                pval = str(raw_row.get("is_urgent_replacement") or "Urgent").strip()
+            else:
+                feat = "contract_due_date"
+                pval = str(raw_row.get("contract_due_date") or "N/A").strip()
+            factors.append(
+                {
+                    "feature": feat,
+                    "permitted_value": pval,
+                    "factor": str(r_text),
+                    "source_timestamp": src_ts,
+                }
+            )
+
+    for tc in list(entry.get("top_contributors") or []):
+        if len(factors) >= 3:
+            break
+        feat = str(tc.get("feature") or tc.get("factor") or "")
+        pval = tc.get("permitted_value")
+        pval_str = str(pval).strip() if pval is not None and str(pval).strip() != "" else "N/A"
+        factors.append(
+            {
+                "feature": feat,
+                "permitted_value": pval_str,
+                "factor": str(tc.get("reason") or ""),
+                "source_timestamp": src_ts,
+            }
+        )
+
+    if not factors:
+        for r_text in list(entry.get("reasons") or [])[:3]:
+            factors.append(
+                {
+                    "feature": "product_family",
+                    "permitted_value": str(raw_row.get("product_family") or "N/A").strip(),
+                    "factor": str(r_text),
+                    "source_timestamp": src_ts,
+                }
+            )
+
+    return factors[:3]
 
 
 def _format_workspace_item(
@@ -1009,9 +1174,16 @@ def _format_workspace_item(
     scoring_mode: str,
     cohort_id: str,
     overridden_enquiries: set[str],
+    *,
+    rule_version: str = RULE_VERSION,
+    model_version: str | None = None,
+    source_cutoff: str | None = None,
+    include_explanations: bool = True,
 ) -> dict[str, Any]:
     enq_id = str(entry.get("enquiry_id") or "").strip()
     is_overridden = enq_id in overridden_enquiries
+    reasons = list(entry.get("reasons") or [])[:3] if include_explanations else []
+    contributing_factors = _build_contributing_factors(entry, raw_row) if include_explanations else []
     return {
         "enquiry_id": enq_id,
         "account_key": str(entry.get("account_key") or ""),
@@ -1023,20 +1195,18 @@ def _format_workspace_item(
         "final_work_order": int(entry.get("final_work_order") or entry.get("final_rank") or 0),
         "snapshot_age_hours": source_age_hours,
         "scoring_mode": scoring_mode,
+        "rule_version": rule_version,
+        "model_version": model_version,
+        "source_cutoff": source_cutoff,
         "sla_due_timestamp": _format_sla_due_timestamp(raw_row.get("contract_due_date")),
         "rule_score": float(entry["rules_score"]),
         "is_urgent": bool(entry.get("tier0_bypass")),
         "is_overdue_2bd": bool(entry.get("is_overdue_2bd", False)),
         "allocation_type": entry.get("allocation_type", "TOP_RANKED"),
         "rules_override": is_overridden,
-        "reasons": list(entry.get("reasons") or [])[:3],
-        "contributing_factors": [
-            {
-                "factor": r_text,
-                "source_timestamp": str(raw_row.get("feature_event_time") or entry.get("t0_time") or ""),
-            }
-            for r_text in list(entry.get("reasons") or [])[:3]
-        ],
+        "reasons": reasons,
+        "contributing_factors": contributing_factors,
+        "explanations_redacted": not include_explanations,
         "disclaimer": CAUSAL_DISCLAIMER,
         "non_causal_disclaimer": "Điểm ưu tiên chỉ mang tính hỗ trợ sắp xếp, không phải xác suất thắng đơn hay quan hệ nhân quả.",
         "t0_time": str(entry.get("t0_time") or ""),
@@ -1098,7 +1268,8 @@ def _assert_enquiry_actionable(enquiry_id: str) -> None:
 
 def record_workspace_review(payload: dict[str, Any], user_id: str) -> dict[str, Any]:
     enquiry_id = str(payload.get("enquiry_id") or "").strip()
-    decision_type = str(payload.get("decision_type") or "ACCEPT_PRIORITY").strip().upper()
+    raw_decision = str(payload.get("decision_type") or payload.get("decision") or "ACCEPT_PRIORITY").strip().upper()
+    decision_type = "ACCEPT_PRIORITY" if raw_decision == "ACCEPT" else raw_decision
     if not enquiry_id:
         raise ValueError("enquiry_id là bắt buộc.")
     _assert_enquiry_actionable(enquiry_id)
@@ -1107,8 +1278,11 @@ def record_workspace_review(payload: dict[str, Any], user_id: str) -> dict[str, 
 
     contact_permission_verified = bool(payload.get("contact_permission_verified", False))
     contact_attempted = bool(payload.get("contact_attempted", False))
-    if contact_attempted and not contact_permission_verified:
-        raise ValueError("Phải xác minh contact_permission_verified=true trước khi ghi nhận liên hệ.")
+    if (decision_type == "ACCEPT_PRIORITY" or contact_attempted) and not contact_permission_verified:
+        raise ValueError(
+            "Phải xác minh contact_permission_verified=true (quyền liên hệ gốc trên CRM) "
+            "trước khi ghi nhận ACCEPT hoặc thực hiện liên hệ."
+        )
 
     review_completed = bool(payload.get("review_completed", True))
     next_step_note = str(payload.get("next_step_note") or "").strip()
@@ -1165,6 +1339,14 @@ def record_workspace_override(payload: dict[str, Any], user_id: str) -> dict[str
         )
     if not justification:
         raise ValueError("justification không được để trống khi ghi đè thứ tự.")
+
+    contact_attempted = bool(payload.get("contact_attempted", False))
+    contact_permission_verified = bool(payload.get("contact_permission_verified", False))
+    if contact_attempted and not contact_permission_verified:
+        raise ValueError(
+            "Phải xác minh contact_permission_verified=true (quyền liên hệ gốc trên CRM) "
+            "trước khi thực hiện liên hệ kèm ghi đè thứ tự."
+        )
 
     now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
     db_path = get_db_path()

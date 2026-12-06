@@ -10,7 +10,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Respo
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from src.rules.rules_engine import RULES_LABEL, build_queue
+from src.rules.rules_engine import RULE_VERSION, RULES_LABEL, build_queue
 from src.services.queue_service import (
     STALE_HOLD_HOURS,
     STALE_STATUS,
@@ -23,6 +23,7 @@ from src.services.queue_service import (
     load_enquiries_and_meta,
     record_workspace_override,
     record_workspace_review,
+    resolve_workspace_serving_route,
 )
 import json
 import pandas as pd
@@ -64,6 +65,7 @@ from src.security.incident_hold import (
 from src.security.rbac import (
     VALID_ROLES,
     AuthContext,
+    has_permission,
     is_rbac_enforced_on_legacy,
     is_rbac_enforced_on_v1,
     require_roles,
@@ -130,12 +132,15 @@ def _assert_scope_for_action(
 
     target_acct = str(account_key or "").strip()
     target_team = ""
+    has_team_col = False
     enq = str(enquiry_id or "").strip()
     db_path = get_db_path()
     if enq and db_path.exists():
         with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(clean_enquiries)").fetchall()}
-            sel_cols = ["account_key"] + (["team_id"] if "team_id" in cols else [])
+            team_col_name = "team_id" if "team_id" in cols else ("assigned_team" if "assigned_team" in cols else None)
+            has_team_col = team_col_name is not None
+            sel_cols = ["account_key"] + ([team_col_name] if team_col_name else [])
             row = conn.execute(
                 f"SELECT {', '.join(sel_cols)} FROM clean_enquiries WHERE enquiry_id = ? LIMIT 1",
                 (enq,),
@@ -153,11 +158,22 @@ def _assert_scope_for_action(
                 status_code=403,
                 detail="Không có quyền thao tác trên hồ sơ thuộc account ngoài phạm vi được gán.",
             )
-    if auth.team_id and target_team and target_team.upper() != auth.team_id.strip().upper():
-        raise HTTPException(
-            status_code=403,
-            detail="Không có quyền thao tác trên hồ sơ thuộc team ngoài phạm vi được gán.",
-        )
+    if auth.team_id:
+        norm_auth_team = auth.team_id.strip().upper()
+        norm_target_team = target_team.strip().upper()
+        if has_team_col:
+            # Fail-closed: bản ghi có cột team_id nhưng rỗng hoặc thuộc team khác -> 403
+            if norm_target_team != norm_auth_team:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Không có quyền thao tác trên hồ sơ thuộc team ngoài phạm vi được gán.",
+                )
+        elif not auth.assigned_accounts:
+            # Fail-closed: user bị giới hạn theo team_id nhưng không có assigned_accounts khớp rõ ràng và bản ghi thiếu cột team_id
+            raise HTTPException(
+                status_code=403,
+                detail="Không xác minh được team_id của hồ sơ; từ chối thao tác (fail-closed).",
+            )
 
 def _count_quarantine_rows() -> int:
     return count_quarantine_rows()
@@ -396,7 +412,8 @@ def get_queue(
             _reviewed,
             _overridden,
             _steward_count,
-        ) = load_enquiries_and_meta()
+            source_cutoff,
+        ) = load_enquiries_and_meta(include_cutoff=True)
         now_vn = datetime.now(VN_TZ)
         scoped_enquiries = filter_records_by_auth_scope(
             enquiries,
@@ -416,7 +433,12 @@ def get_queue(
                 continue
             active_queue.append(entry)
 
-        active_hold = get_active_incident_hold(get_db_path())
+        db_path = get_db_path()
+        active_hold = get_active_incident_hold(db_path)
+        route_decision = resolve_workspace_serving_route(
+            db_path,
+            incident_hold_active=active_hold is not None,
+        )
         is_stale = (active_hold is not None) or (source_age_hours is None) or (source_age_hours > STALE_HOLD_HOURS)
         status = STALE_STATUS if is_stale else "OK"
         if active_hold is not None:
@@ -444,6 +466,9 @@ def get_queue(
                         "final_rank": idx,
                         "rule_score": float(entry["rules_score"]),
                         "score_mode": RULES_LABEL,
+                        "rule_version": RULE_VERSION,
+                        "model_version": route_decision.model_version,
+                        "source_cutoff": source_cutoff,
                         "is_urgent": bool(entry["tier0_bypass"]),
                         "is_blocked": False,
                         "reasons": list(entry.get("reasons") or []),
@@ -456,6 +481,10 @@ def get_queue(
             "locked": is_stale,
             "warning": warning,
             "source_age_hours": source_age_hours,
+            "source_cutoff": source_cutoff,
+            "rule_version": RULE_VERSION,
+            "model_version": route_decision.model_version,
+            "scoring_mode": route_decision.active_mode,
             "quarantine_count": count_quarantine_rows(),
             "total": len(active_queue) if not is_stale else 0,
             "items": items,
@@ -744,6 +773,44 @@ def post_admin_incident_hold(
     return res
 
 
+def _read_sales_training_status() -> dict[str, Any]:
+    """Đọc trạng thái đào tạo Sales trung thực từ artifacts/gate_g2/gate_g2_user_training_signoff.md (không hardcode)."""
+    rel_artifact = "artifacts/gate_g2/gate_g2_user_training_signoff.md"
+    signoff_path = Path(__file__).resolve().parents[2] / rel_artifact
+    training_status = "PENDING_TRAINING_SIGNOFF"
+    completed_date: str | None = None
+
+    if signoff_path.exists():
+        content = signoff_path.read_text(encoding="utf-8", errors="replace")
+        has_pending_markers = (
+            "CHỜ XÁC NHẬN HOÀN TẤT ĐÀO TẠO" in content
+            or "[Họ tên]" in content
+            or "[DD/MM/YYYY]" in content
+            or "[ ] Chấp thuận mở cổng đào tạo G2" in content
+        )
+        if not has_pending_markers:
+            training_status = "COMPLETED_TRAINING_SIGNOFF"
+            m_iso = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", content)
+            m_vn = re.search(r"\b(\d{2}/\d{2}/20\d{2})\b", content)
+            if m_iso:
+                completed_date = m_iso.group(1)
+            elif m_vn:
+                completed_date = m_vn.group(1)
+
+    return {
+        "status": training_status,
+        "completed_date": completed_date,
+        "signoff_artifact": rel_artifact,
+        "target_users": 20,
+        "max_concurrent_sessions": 5,
+        "topics_covered": [
+            "Ordinal rank vs conversion probability (non-causal)",
+            "Contact permission verification before ACCEPT/OVERRIDE",
+            "Emergency block & 2-business-day overdue handling",
+        ],
+    }
+
+
 @app.get("/admin/security-readiness")
 @app.get("/api/v1/admin/security-readiness")
 def get_admin_security_readiness(
@@ -832,17 +899,7 @@ def get_admin_security_readiness(
                 },
             ],
         },
-        "sales_training_status": {
-            "status": "COMPLETED_PILOT_BRIEFING",
-            "completed_date": "2026-11-20",
-            "target_users": 20,
-            "max_concurrent_sessions": 5,
-            "topics_covered": [
-                "Ordinal rank vs conversion probability (non-causal)",
-                "Contact permission verification before ACCEPT/OVERRIDE",
-                "Emergency block & 2-business-day overdue handling",
-            ],
-        },
+        "sales_training_status": _read_sales_training_status(),
     }
 
 
@@ -860,11 +917,8 @@ def get_shadow_summary(
     """PLPT-65: Tổng hợp trạng thái định tuyến phục vụ, shadow_score_logs và batch_run_logs."""
     db_path = get_db_path()
     active_hold = get_active_incident_hold(db_path)
-    gate_g1_path = Path(__file__).resolve().parents[2] / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
-    manifest_path = Path(__file__).resolve().parents[2] / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
-    decision = resolve_serving_route(
-        gate_g1_report=gate_g1_path if gate_g1_path.exists() else None,
-        manifest=manifest_path if manifest_path.exists() else None,
+    decision = resolve_workspace_serving_route(
+        db_path,
         incident_hold_active=active_hold is not None,
     )
 
@@ -1225,6 +1279,81 @@ def post_admin_incident_drill(
         detail=f"drill_id={res['drill_id']} within_4h_sla={res['within_4h_sla']}",
     )
     return res
+
+
+@app.get("/api/v1/training/dataset/metadata")
+def get_training_dataset_metadata(
+    auth: AuthContext | None = Depends(
+        require_roles({"DATA_STEWARD", "MODEL_REVIEWER", "ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """SEC-01: Chỉ DATA_STEWARD, MODEL_REVIEWER, ADMINISTRATOR có quyền training_data:read; chặn 403 SALES_READER/SUPERVISOR & 401 Direct URL."""
+    _assert_not_restoring()
+    if auth is not None and not has_permission(auth.role, "training_data:read"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Vai trò {auth.role} không có quyền training_data:read.",
+        )
+
+    db_path = get_db_path()
+    project_root = Path(__file__).resolve().parents[2]
+    manifest_path = project_root / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+    manifest_version: str | None = None
+    training_cutoff_t0: str | None = None
+    data_origin = "SYNTHETIC"
+    if manifest_path.exists():
+        try:
+            mf = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest_version = mf.get("model_version")
+            training_cutoff_t0 = mf.get("training_cutoff_t0")
+            data_origin = str(mf.get("data_origin") or "SYNTHETIC")
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    raw_enq_count = 0
+    clean_enq_count = 0
+    raw_out_count = 0
+    pii_columns_present: list[str] = []
+    if db_path.exists():
+        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+            for tbl in ("raw_enquiries", "clean_enquiries", "raw_outcomes"):
+                has_tbl = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (tbl,),
+                ).fetchone()
+                if not has_tbl:
+                    continue
+                cnt = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+                if tbl == "raw_enquiries":
+                    raw_enq_count = cnt
+                    cols = [r[1] for r in conn.execute("PRAGMA table_info(raw_enquiries)").fetchall()]
+                    pii_columns_present = [c for c in cols if "DO_NOT_USE" in c]
+                elif tbl == "clean_enquiries":
+                    clean_enq_count = cnt
+                elif tbl == "raw_outcomes":
+                    raw_out_count = cnt
+
+    record_security_audit_log(
+        db_path,
+        event_type="TRAINING_DATASET_METADATA_READ",
+        user_id=auth.user_id if auth else None,
+        role=auth.role if auth else None,
+        endpoint="/api/v1/training/dataset/metadata",
+        status_code=200,
+        detail=f"clean={clean_enq_count} outcomes={raw_out_count}",
+    )
+    return {
+        "access_permission": "training_data:read",
+        "accessed_by_role": auth.role if auth else None,
+        "db_exists": db_path.exists(),
+        "raw_enquiries_count": raw_enq_count,
+        "clean_enquiries_count": clean_enq_count,
+        "raw_outcomes_count": raw_out_count,
+        "pii_columns_stripped": len(pii_columns_present) == 0,
+        "data_origin": data_origin,
+        "manifest_model_version": manifest_version,
+        "training_cutoff_t0": training_cutoff_t0,
+    }
 
 
 @app.get("/api/v1/admin/audit-logs/export")

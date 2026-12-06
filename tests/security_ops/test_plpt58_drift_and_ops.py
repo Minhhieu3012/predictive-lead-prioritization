@@ -8,8 +8,11 @@ import sqlite3
 import pandas as pd
 
 from src.monitoring.drift_monitor import (
+    CHANNEL_SHIFT_THRESHOLD_PP,
     assess_mature_ranking_drift,
     compute_daily_monitoring_snapshot,
+    list_seasonality_channel_notes,
+    record_seasonality_channel_note,
 )
 from src.ops.backup_restore import (
     create_sqlite_backup,
@@ -173,4 +176,162 @@ def test_plpt74_http_monitoring_drift_rbac_and_thresholds(tmp_path: Path, monkey
     assert data["investigation_triggered"] is True
     assert data["auto_retrain_enabled"] is False
     assert any(a["code"] == "LOW_COVERAGE" for a in data["alerts"])
+
+
+def test_ops06_channel_mix_shift_detection_and_seasonality_context(tmp_path: Path):
+    assert CHANNEL_SHIFT_THRESHOLD_PP == 10.0
+    # 70% Website, 20% Email, 10% Phone vs reference Website=40%, Email=40%, Phone=20%
+    channels = ["Website"] * 7 + ["Email"] * 2 + ["Phone"] * 1
+    df = pd.DataFrame(
+        [
+            {
+                "enquiry_id": f"CH-{i}",
+                "product_family": "Motor_DongCo",
+                "spec_completeness": "Full",
+                "enquiry_channel_at_t0": ch,
+                "source": ch,
+            }
+            for i, ch in enumerate(channels)
+        ]
+    )
+    db_path = tmp_path / "ops06_notes.db"
+    note = record_seasonality_channel_note(
+        db_path,
+        note_type="CHANNEL_CHANGE",
+        summary="Chạy chiến dịch đẩy mạnh kênh Website dịp sau Tết Nguyên đán",
+        actor_role="DATA_STEWARD",
+        effective_date="2026-02-18",
+        channel="Website",
+        seasonality_tag="VN_TET_2026",
+    )
+    assert note["id"] == 1
+    assert note["auto_retrain_enabled"] is False
+    assert note["auto_retrain_allowed"] is False
+
+    notes = list_seasonality_channel_notes(db_path, limit=10)
+    assert len(notes) == 1
+    assert notes[0]["channel"] == "Website"
+
+    snap = compute_daily_monitoring_snapshot(
+        df,
+        reference_channel_mix={"Website": 40.0, "Email": 40.0, "Phone": 20.0},
+        as_of_date="2026-02-18",
+        context_notes=notes,
+    )
+    assert snap["channel_mix_distribution"] == {"Website": 70.0, "Email": 20.0, "Phone": 10.0}
+    assert snap["channel_mix_delta_pp"]["Website"] == 30.0
+    assert snap["channel_mix_delta_pp"]["Email"] == -20.0
+    assert snap["channel_mix_delta_pp"]["Phone"] == -10.0
+    assert snap["investigation_triggered"] is True
+    assert snap["recommended_fallback_to_rules"] is True
+    assert snap["auto_retrain_enabled"] is False
+    assert snap["auto_retrain_allowed"] is False
+
+    shift_channels = {a["channel"] for a in snap["channel_shift_alerts"]}
+    assert shift_channels == {"Website", "Email", "Phone"}
+    assert all(a["code"] == "CHANNEL_MIX_SHIFT" for a in snap["channel_shift_alerts"])
+    assert any(a["code"] == "CHANNEL_MIX_SHIFT" for a in snap["alerts"])
+
+    ctx = snap["seasonality_and_channel_context"]
+    assert ctx["vn_month"] == 2
+    assert ctx["vn_quarter"] == "Q1"
+    assert ctx["seasonality_period"] == "VN_TET_AND_NEW_YEAR_SEASON"
+    assert ctx["is_vn_public_holiday"] is True
+    assert ctx["is_vn_holiday_or_peak_season"] is True
+    assert ctx["recorded_notes_count"] == 1
+    assert ctx["recorded_notes"][0]["seasonality_tag"] == "VN_TET_2026"
+
+
+def test_ops06_http_context_notes_rbac_and_drift_integration(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.security.auth import DEFAULT_SESSION_STORE
+
+    db_path = tmp_path / "ops06_http.db"
+    now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    rows = [
+        make_cf_row(
+            enquiry_id=f"CTX-{i}",
+            account_key=f"ACCT-CTX-{i}",
+            enquiry_channel_at_t0="Website" if i < 8 else "Email",
+            spec_completeness="Full",
+            t0_time=now_iso,
+            extraction_time=now_iso,
+            feature_event_time=now_iso,
+            feature_available_at=now_iso,
+        )
+        for i in range(10)
+    ]
+    create_clean_db(db_path, rows)
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("QUARANTINE_DIR", str(tmp_path / "q"))
+    monkeypatch.setenv("ALLOW_LEGACY_ROLE_HEADER", "false")
+    DEFAULT_SESSION_STORE._sessions.clear()
+
+    client = TestClient(app)
+    note_payload = {
+        "note_type": "SEASONALITY",
+        "summary": "Biến động mùa vụ cuối năm và tăng lưu lượng kênh Website",
+        "effective_date": "2026-11-26",
+        "channel": "Website",
+        "seasonality_tag": "VN_YEAR_END_PEAK",
+    }
+
+    # 401 Direct URL / header giả
+    assert client.post("/api/v1/monitoring/context-notes", json=note_payload).status_code == 401
+    assert (
+        client.post(
+            "/api/v1/monitoring/context-notes",
+            headers={"X-User-Role": "ADMINISTRATOR"},
+            json=note_payload,
+        ).status_code
+        == 401
+    )
+
+    sales_tok = client.post("/auth/login", json={"user_id": "s_ctx", "role": "SALES_READER"}).json()["token"]
+    sup_tok = client.post("/auth/login", json={"user_id": "sup_ctx", "role": "SUPERVISOR"}).json()["token"]
+    steward_tok = client.post("/auth/login", json={"user_id": "ds_ctx", "role": "DATA_STEWARD"}).json()["token"]
+    rev_tok = client.post("/auth/login", json={"user_id": "mr_ctx", "role": "MODEL_REVIEWER"}).json()["token"]
+
+    # 403 cho SALES_READER và SUPERVISOR
+    assert (
+        client.post(
+            "/api/v1/monitoring/context-notes",
+            headers={"Authorization": f"Bearer {sales_tok}"},
+            json=note_payload,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/v1/monitoring/context-notes",
+            headers={"Authorization": f"Bearer {sup_tok}"},
+            json=note_payload,
+        ).status_code
+        == 403
+    )
+
+    # 200 cho DATA_STEWARD
+    r_create = client.post(
+        "/api/v1/monitoring/context-notes",
+        headers={"Authorization": f"Bearer {steward_tok}"},
+        json=note_payload,
+    )
+    assert r_create.status_code == 200
+    created = r_create.json()
+    assert created["note_type"] == "SEASONALITY"
+    assert created["actor_role"] == "DATA_STEWARD"
+    assert created["auto_retrain_enabled"] is False
+
+    # GET /api/v1/monitoring/drift trả về đầy đủ channel_mix_distribution, channel_shift_alerts và seasonality_and_channel_notes
+    r_drift = client.get("/api/v1/monitoring/drift", headers={"Authorization": f"Bearer {rev_tok}"})
+    assert r_drift.status_code == 200
+    drift_data = r_drift.json()
+    assert drift_data["channel_mix_distribution"] == {"Website": 80.0, "Email": 20.0}
+    assert isinstance(drift_data["channel_shift_alerts"], list)
+    assert len(drift_data["seasonality_and_channel_notes"]) == 1
+    assert drift_data["seasonality_and_channel_notes"][0]["summary"] == note_payload["summary"]
+    assert drift_data["seasonality_and_channel_context"]["recorded_notes_count"] == 1
+    assert drift_data["auto_retrain_enabled"] is False
+    assert drift_data["auto_retrain_allowed"] is False
 

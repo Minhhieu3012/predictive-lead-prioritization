@@ -37,6 +37,171 @@ MONITORED_PROXY_FEATURE_COLUMNS = tuple(DEFAULT_MONITORED_COLUMNS) + (
     "prior_enquiries_count_at_t0",
 )
 
+RETAINED_PRE_T0_FEATURE_JUSTIFICATIONS: tuple[dict[str, Any], ...] = (
+    {
+        "feature": "product_family",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "product_family",
+        "business_justification": "Phân biệt 3 dòng thiết bị công nghiệp cốt lõi (Motor_DongCo, Drive_BienTan, Transmission_HopSo) có chu kỳ kỹ thuật và mức độ ưu tiên tư vấn khác nhau tại SongNhat.",
+        "safeguard": "Theo dõi tỷ lệ thiếu, độ bao phủ và tỷ lệ đạt theo từng dòng sản phẩm trong SEC 05; không loại trừ dòng sản phẩm có mẫu nhỏ.",
+    },
+    {
+        "feature": "spec_completeness",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": None,
+        "business_justification": "Phản ánh mức độ đầy đủ thông số kỹ thuật khách hàng cung cấp lúc phát sinh yêu cầu (Full/Partial/Minimal) để định tuyến xử lý ngay hoặc cần bổ sung thông số.",
+        "safeguard": "Hồ sơ Minimal không bị xóa mà đưa vào tab Unscored và chịu cơ chế giám sát độ bao phủ >= 90% (OPS 06).",
+    },
+    {
+        "feature": "is_urgent_replacement",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": None,
+        "business_justification": "Tín hiệu thay thế thiết bị khẩn cấp dừng máy sản xuất (Tier-0 bypass) nhằm bảo vệ SLA kỹ thuật và an toàn vận hành của khách hàng B2B.",
+        "safeguard": "Áp dụng luật ưu tiên bắt buộc Tier-0 độc lập với mô hình ML; luôn khả dụng ở Rules Baseline.",
+    },
+    {
+        "feature": "industry_at_t0",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "industry",
+        "business_justification": "Phản ánh nhóm ngành công nghiệp B2B của doanh nghiệp tại thời điểm t0 để đánh giá độ phù hợp giải pháp truyền động.",
+        "safeguard": "Rà soát định kỳ nhóm proxy industry trong SEC 05 (so sánh missingness, coverage, positive yield; gắn cờ mẫu nhỏ/thiếu dữ liệu).",
+    },
+    {
+        "feature": "enquiry_channel_at_t0",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "channel",
+        "business_justification": "Kênh tiếp nhận hợp lệ tại t0 (Website, Email, Phone, Referral, Direct Sales) phản ánh độ rõ thông tin đầu vào theo quy trình tiếp nhận của SongNhat.",
+        "safeguard": "Rà soát proxy channel trong SEC 05 và giám sát biến động tỷ trọng kênh >= 10pp trong OPS 06 để tránh thiên lệch kênh.",
+    },
+    {
+        "feature": "region_at_t0",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "region",
+        "business_justification": "Khu vực địa lý B2B (North/Central/South) gắn với độ phủ kỹ sư hiện trường và năng lực hỗ trợ giao hàng/bảo trì của SongNhat.",
+        "safeguard": "Rà soát proxy region trong SEC 05; không sử dụng địa chỉ cá nhân chi tiết; duy trì 10% exploration floor.",
+    },
+    {
+        "feature": "estimated_value_band_at_t0",
+        "type": "categorical",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "value_band",
+        "business_justification": "Dải giá trị ước tính/quy mô đơn hàng B2B tại t0 (Under_50M .. Over_500M) phản ánh mức độ phức tạp kỹ thuật và nguồn lực thẩm định cần phân bổ.",
+        "safeguard": "Rà soát proxy value_band trong SEC 05 và bảo toàn 10% exploration slot để không bỏ sót khách hàng quy mô nhỏ.",
+    },
+    {
+        "feature": "account_age_days_at_t0",
+        "type": "numeric",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "new_vs_returning",
+        "business_justification": "Số ngày lịch sử quan hệ doanh nghiệp tính tới đúng t0 phản ánh mức độ quen thuộc kỹ thuật giữa hai bên mà không dùng thông tin hậu t0.",
+        "safeguard": "Median imputation theo tập train (không rò rỉ), đồng thời theo dõi nhóm tài khoản mới vs cũ trong SEC 05.",
+    },
+    {
+        "feature": "prior_purchase_count_at_t0",
+        "type": "numeric",
+        "timing": "pre_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "new_vs_returning",
+        "business_justification": "Số đơn mua thành công trong quá khứ trước t0 cho thấy mức độ phù hợp sản phẩm đã được kiểm chứng của tài khoản B2B.",
+        "safeguard": "Kết hợp is_new_account_at_t0 và 10% exploration để tránh loại trừ tài khoản mới chưa có lịch sử mua.",
+    },
+    {
+        "feature": "is_new_account_at_t0",
+        "type": "numeric",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "new_vs_returning",
+        "business_justification": "Cờ nhị phân phân biệt tài khoản mới với tài khoản hiện hữu tại t0 giúp tách biệt rõ nguyên nhân thiếu dữ liệu lịch sử mua.",
+        "safeguard": "Giám sát trực tiếp trong nhóm new_vs_returning của SEC 05; không tạo bất lợi hệ thống cho khách hàng mới.",
+    },
+    {
+        "feature": "pre_t0_account_enquiry_count",
+        "type": "numeric",
+        "timing": "strictly_before_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "new_vs_returning",
+        "business_justification": "Số yêu cầu trước đó của cùng tài khoản có thời điểm strictly < t0 phản ánh tần suất tương tác kỹ thuật tiền t0.",
+        "safeguard": "Tính chặt strictly_before_t0 (CF-04) trong RAM và không lưu account_key vào ma trận đặc trưng.",
+    },
+    {
+        "feature": "days_to_contract_due_at_t0",
+        "type": "numeric",
+        "timing": "at_t0",
+        "status": "RETAINED",
+        "proxy_review_group": None,
+        "business_justification": "Khoảng thời gian từ t0 tới hạn hợp đồng/giao hàng dự kiến phản ánh độ gấp nghiệp vụ thực tế của yêu cầu B2B.",
+        "safeguard": "Tính thuần từ contract_due_date và t0_time; các yêu cầu <= 7 ngày được bảo vệ bởi Tier-0 SLA.",
+    },
+    {
+        "feature": "account_history_status",
+        "type": "categorical",
+        "timing": "strictly_before_t0",
+        "status": "RETAINED",
+        "proxy_review_group": "new_vs_returning",
+        "business_justification": "Phân loại minh bạch trạng thái quan sát lịch sử tài khoản (HISTORY_FOUND / NO_PRIOR_ENQUIRY_OBSERVED / UNKNOWN) trước t0.",
+        "safeguard": "Không nhầm lẫn giữa thiếu dữ liệu lịch sử với giá trị 0; theo dõi trong SEC 05 new_vs_returning.",
+    },
+)
+
+EXCLUDED_SENSITIVE_AND_LEAKAGE_FEATURES: tuple[dict[str, Any], ...] = (
+    {
+        "feature_or_category": "contact_phone_DO_NOT_USE / phone / phone_number",
+        "category": "PII_DIRECT_IDENTIFIER",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Dữ liệu cá nhân định danh trực tiếp (Luật BVDLCN 91/2025/QH15 & SEC 02); bị tước bỏ ngay tại csv_validator và chặn bởi PROHIBITED_FEATURE_COLUMNS.",
+    },
+    {
+        "feature_or_category": "contact_name / contact_person / email / personal_email",
+        "category": "PII_DIRECT_IDENTIFIER",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Tên và thư điện tử cá nhân không có giá trị nghiệp vụ hợp lệ cho chấm điểm và tiềm ẩn rủi ro lộ danh tính/thiên lệch; bị chặn bởi PROHIBITED_FEATURE_COLUMNS.",
+    },
+    {
+        "feature_or_category": "enquiry_id / account_key",
+        "category": "ENTITY_IDENTIFIER",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Mã định danh thực thể không được đưa vào ma trận đặc trưng để chống học thuộc (memorization) và bảo vệ quyền riêng tư trọng số mô hình.",
+    },
+    {
+        "feature_or_category": "free_text / notes / next_step_note",
+        "category": "UNSTRUCTURED_FREE_TEXT",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Văn bản tự do có thể chứa PII ẩn, thông tin nhạy cảm hoặc ghi chú hậu t0; bị cấm tuyệt đối khỏi pipeline đặc trưng và mô hình (non-LLM tabular only).",
+    },
+    {
+        "feature_or_category": "latest_quote_value_post_t0_DO_NOT_USE / latest_quote_available_at_DO_NOT_USE / quotation_value_post_t0 / order_outcome_post_t0",
+        "category": "POST_T0_LEAKAGE",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Biến rò rỉ tương lai phát sinh sau thời điểm chấm điểm t0 (CF-01/CF-02); bị loại ngay ở bước ingest và kiểm chặn LeakageError.",
+    },
+    {
+        "feature_or_category": "label / outcome / qualification_evidence / business_need_confirmed / product_fit_confirmed / agreed_next_step_confirmed",
+        "category": "OUTCOME_LABEL_LEAKAGE",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Nhãn kết quả và bằng chứng thẩm định hậu t0 tuyệt đối không được tham gia đặc trưng chấm điểm (CF-06 guard_no_outcome_join).",
+    },
+    {
+        "feature_or_category": "protected_personal_attributes (gender, ethnicity, religion, age, personal_income, political_view)",
+        "category": "PROTECTED_DEMOGRAPHIC_ATTRIBUTE",
+        "status": "EXCLUDED",
+        "exclusion_reason": "Hệ thống B2B nội bộ không thu thập và cấm tuyệt đối mọi thuộc tính nhân khẩu học cá nhân nhạy cảm (SEC 05).",
+    },
+)
+
 
 def _is_missing_series(series: pd.Series) -> pd.Series:
     return series.isna() | series.astype(str).str.strip().isin(
@@ -327,13 +492,15 @@ def compute_sec05_proxy_review(
     data_origin: Optional[str] = None,
 ) -> dict[str, Any]:
     """
-    SEC 05 (RFP Trang 9): Tự động tổng hợp bảng rà soát 5 nhóm đặc trưng đại diện có nguy cơ loại trừ:
+    SEC 05 (RFP Trang 9 / Part 7): Tự động tổng hợp bảng rà soát các nhóm đặc trưng đại diện có nguy cơ loại trừ
+    và bảng lý giải nghiệp vụ đặc trưng (`feature_justification_table`):
       1. `region`: Khu vực địa lý (`region_at_t0`)
-      2. `value_band`: Quy mô / dải giá trị (`estimated_value_band_at_t0`)
+      2. `value_band`: Quy mô doanh nghiệp / dải giá trị (`estimated_value_band_at_t0`)
       3. `channel`: Kênh nguồn (`enquiry_channel_at_t0` / `source`)
       4. `product_family`: Dòng sản phẩm (`product_family`)
       5. `new_vs_returning`: Tài khoản mới vs. cũ (`prior_enquiries_count_at_t0 == 0` vs `> 0`
          hoặc fallback `prior_purchase_count_at_t0`)
+      6. `industry`: Ngành nghề / loại hình doanh nghiệp (`industry_at_t0`)
 
     Mỗi phân khúc báo cáo: `count`, `share_pct`, `feature_missingness_pct`, `score_coverage_pct`,
     `known_outcome_count`, `positive_yield_pct` (None nếu không có outcome chín).
@@ -398,6 +565,14 @@ def compute_sec05_proxy_review(
     # 5. Tài khoản mới vs cũ
     nvr_series, nvr_col = _derive_new_vs_returning(df)
 
+    # 6. Ngành nghề / loại hình doanh nghiệp (`industry_at_t0`)
+    if "industry_at_t0" in df.columns:
+        ind_series = _normalize_category_series(df["industry_at_t0"])
+        ind_col = "industry_at_t0"
+    else:
+        ind_series = pd.Series(["MISSING"] * total_records, index=df.index)
+        ind_col = "industry_at_t0 (MISSING)"
+
     proxy_groups = {
         "region": _summarize_dimension(
             df,
@@ -413,7 +588,7 @@ def compute_sec05_proxy_review(
             val_series,
             dimension="value_band",
             source_column=val_col,
-            description="Quy mô / dải giá trị (estimated_value_band_at_t0)",
+            description="Quy mô doanh nghiệp / dải giá trị ước tính (estimated_value_band_at_t0)",
             feature_cols=feature_cols,
             scorable_mask=scorable_mask,
         ),
@@ -444,6 +619,31 @@ def compute_sec05_proxy_review(
             feature_cols=feature_cols,
             scorable_mask=scorable_mask,
         ),
+        "industry": _summarize_dimension(
+            df,
+            ind_series,
+            dimension="industry",
+            source_column=ind_col,
+            description="Ngành nghề / loại hình doanh nghiệp (industry_at_t0)",
+            feature_cols=feature_cols,
+            scorable_mask=scorable_mask,
+        ),
+    }
+
+    retained_entries = [
+        {**entry, "present_in_dataset": entry["feature"] in df.columns}
+        for entry in RETAINED_PRE_T0_FEATURE_JUSTIFICATIONS
+    ]
+    excluded_entries = [dict(entry) for entry in EXCLUDED_SENSITIVE_AND_LEAKAGE_FEATURES]
+    feature_justification_table = {
+        "policy": (
+            "SEC 05 (Part 7): Chỉ giữ lại các đặc trưng pre-t0 có lý giải nghiệp vụ B2B hợp lệ "
+            "và được kiểm soát proxy; loại trừ tuyệt đối PII, định danh trực tiếp, văn bản tự do và biến rò rỉ hậu t0."
+        ),
+        "retained_count": len(retained_entries),
+        "excluded_count": len(excluded_entries),
+        "retained_pre_t0_features": retained_entries,
+        "excluded_sensitive_and_leakage_features": excluded_entries,
     }
 
     return {
@@ -459,6 +659,7 @@ def compute_sec05_proxy_review(
         "overall_known_outcome_count": overall_known,
         "overall_positive_yield_pct": overall_yield_pct,
         "proxy_groups": proxy_groups,
+        "feature_justification_table": feature_justification_table,
         "non_causal_and_selection_bias_notice": NON_CAUSAL_AND_SELECTION_BIAS_NOTICE,
         "no_unsupported_fairness_claim": True,
     }

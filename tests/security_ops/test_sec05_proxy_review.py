@@ -14,8 +14,21 @@ from scripts.ops.seed_pilot_accounts import (
     ENV_SEED_PASSWORD_VAR,
     seed_pilot_accounts,
 )
-from src.monitoring.sec05_proxy_review import compute_sec05_proxy_review
-from src.ops.backup_restore import ANNEX_C_RETENTION_POLICY
+from src.monitoring.sec05_proxy_review import (
+    EXCLUDED_SENSITIVE_AND_LEAKAGE_FEATURES,
+    RETAINED_PRE_T0_FEATURE_JUSTIFICATIONS,
+    compute_sec05_proxy_review,
+)
+from src.ops.backup_restore import (
+    ANNEX_C_RETENTION_POLICY,
+    AVAILABILITY_TARGET_PCT,
+    BACKUP_RETENTION_DAYS,
+    OPS07_SLA_TARGETS,
+    RPO_HOURS,
+    RTO_HOURS,
+    create_sqlite_backup,
+    run_recovery_drill,
+)
 from src.security.auth import list_internal_accounts, verify_internal_account_password
 from tests.control_fixtures.fixtures_data import create_clean_db, make_cf_row
 
@@ -235,3 +248,81 @@ def test_seed_pilot_accounts_idempotent_20_users_and_no_prod_hardcode(tmp_path: 
     assert f"env:{ENV_SEED_PASSWORD_VAR}" in prod_res["password_sources"]
     has_pw, valid_pw = verify_internal_account_password(prod_db, "admin_01", "SongNhat-Pilot-Init-2026!")
     assert has_pw is True and valid_pw is True
+
+
+def test_sec05_industry_group_and_feature_justification_table(tmp_path: Path):
+    db_path = tmp_path / "sec05_just.db"
+    _seed_sample_db_with_outcomes(db_path)
+
+    report = compute_sec05_proxy_review(db_path, data_origin="SYNTHETIC")
+    groups = report["proxy_groups"]
+
+    # Giữ tương thích ngược 5 nhóm cũ + bổ sung nhóm industry
+    for key in (*REQUIRED_PROXY_GROUPS, "industry"):
+        assert key in groups, f"Thiếu nhóm proxy SEC 05: {key}"
+        assert sum(seg["count"] for seg in groups[key]["segments"]) == 4
+
+    ind_segments = {s["segment"] for s in groups["industry"]["segments"]}
+    assert "MISSING" in ind_segments
+    assert len(ind_segments) >= 2
+
+    # Kiểm chứng feature_justification_table ("chỉ dùng các đặc trưng có lý giải")
+    fjt = report["feature_justification_table"]
+    assert "pre-t0" in fjt["policy"].lower()
+    assert fjt["retained_count"] == len(RETAINED_PRE_T0_FEATURE_JUSTIFICATIONS) == 13
+    assert fjt["excluded_count"] == len(EXCLUDED_SENSITIVE_AND_LEAKAGE_FEATURES) >= 6
+
+    retained_names = {entry["feature"] for entry in fjt["retained_pre_t0_features"]}
+    assert {
+        "product_family",
+        "spec_completeness",
+        "is_urgent_replacement",
+        "industry_at_t0",
+        "enquiry_channel_at_t0",
+        "region_at_t0",
+        "estimated_value_band_at_t0",
+        "prior_purchase_count_at_t0",
+    }.issubset(retained_names)
+    for entry in fjt["retained_pre_t0_features"]:
+        assert entry["status"] == "RETAINED"
+        assert entry["business_justification"].strip() != ""
+        assert entry["safeguard"].strip() != ""
+        assert isinstance(entry["present_in_dataset"], bool)
+
+    excluded_cats = {entry["category"] for entry in fjt["excluded_sensitive_and_leakage_features"]}
+    assert {
+        "PII_DIRECT_IDENTIFIER",
+        "ENTITY_IDENTIFIER",
+        "UNSTRUCTURED_FREE_TEXT",
+        "POST_T0_LEAKAGE",
+        "OUTCOME_LABEL_LEAKAGE",
+        "PROTECTED_DEMOGRAPHIC_ATTRIBUTE",
+    }.issubset(excluded_cats)
+
+
+def test_ops07_availability_target_pct_99_5_in_module_and_recovery_drill(tmp_path: Path):
+    assert AVAILABILITY_TARGET_PCT == 99.5
+    assert RTO_HOURS == 4
+    assert RPO_HOURS == 24
+    assert BACKUP_RETENTION_DAYS == 35
+    assert OPS07_SLA_TARGETS == {
+        "availability_target_pct": 99.5,
+        "rto_hours": 4,
+        "rpo_hours": 24,
+        "backup_retention_days": 35,
+    }
+
+    db_path = tmp_path / "sla.db"
+    create_clean_db(db_path, [make_cf_row(enquiry_id="SLA-1", account_key="ACCT-SLA-1")])
+    bdir = tmp_path / "backups"
+
+    bmeta = create_sqlite_backup(db_path, bdir)
+    assert bmeta["availability_target_pct"] == 99.5
+    assert bmeta["sla_targets"]["availability_target_pct"] == 99.5
+
+    drill = run_recovery_drill(db_path, bdir, triggered_by="admin_sla")
+    assert drill["status"] == "PASSED"
+    assert drill["availability_target_pct"] == 99.5
+    assert drill["sla_targets"]["availability_target_pct"] == 99.5
+    assert drill["rto_target_hours"] == 4
+    assert drill["rpo_target_hours"] == 24

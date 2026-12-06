@@ -53,13 +53,14 @@ Hệ thống áp dụng xác thực phiên HMAC-SHA256 (`POST /auth/login`), gi�
 - **Thao tác chính:**
   - Nạp 2 file CSV chuẩn hằng ngày (`enquiries_snapshot.csv` 22 cột, `outcome_events.csv` 14 cột).
   - Xử lý các dòng lỗi trong `data/quarantine/` và hàng đợi rà soát gộp trùng (`steward_review_queue`).
-- **Giới hạn:** Không được chỉnh sửa đặc trưng sau `t0_time` hoặc sửa nhãn tương lai.
+  - Ghi nhận biến động mùa vụ hoặc thay đổi kênh tiếp nhận (`OPS 06`) qua `POST /api/v1/monitoring/context-notes` và kiểm tra tỷ trọng kênh tại `GET /api/v1/monitoring/drift` (hệ thống luôn khóa cứng `auto_retrain_enabled = false`).
+- **Giới hạn:** Không được chỉnh sửa đặc trưng sau `t0_time` hoặc sửa nhãn tương lai; không được xuất nhật ký bảo mật (`HTTP 403`).
 
 ## 4. `MODEL_REVIEWER` (Kiểm định Mô hình)
 - **Phạm vi dữ liệu:** Toàn cục cho tác vụ kiểm toán mô hình & giám sát.
 - **Thao tác chính:**
-  - Kiểm định rò rỉ dữ liệu, rà soát báo cáo Gate G1/G3 (`GET /api/v1/shadow/summary`).
-  - Theo dõi drift hằng ngày (`GET /api/v1/monitoring/drift`), ép quay về `RULES_BASELINE` (`POST /api/v1/shadow/fallback`).
+  - Kiểm định rò rỉ dữ liệu, rà soát báo cáo Gate G1/G3 (`GET /api/v1/shadow/summary`) và rà soát phân khúc `SEC 05`.
+  - Theo dõi drift, tỷ trọng kênh (`CHANNEL_MIX_SHIFT >= 10 pp`) và bối cảnh mùa vụ hằng ngày (`GET /api/v1/monitoring/drift`), ghi chú biến động mùa vụ/kênh (`POST /api/v1/monitoring/context-notes`), ép quay về `RULES_BASELINE` (`POST /api/v1/shadow/fallback`).
   - Xuất nhật ký kiểm toán bảo mật (`GET /api/v1/admin/audit-logs/export`).
 - **Giới hạn:** Độc lập với đội Sales; không tự ý bật `auto_retrain_enabled`.
 
@@ -67,5 +68,23 @@ Hệ thống áp dụng xác thực phiên HMAC-SHA256 (`POST /auth/login`), gi�
 - **Phạm vi dữ liệu:** Toàn cục cho quản trị hệ thống, bảo mật và vận hành.
 - **Thao tác chính:**
   - Cấp/thu hồi tài khoản nội bộ (`POST /admin/accounts`, giới hạn 20 người dùng) và thu hồi phiên.
-  - Chạy diễn tập sự cố 4 giờ (`POST /api/v1/admin/incident-drill`), xuất audit log (`GET /api/v1/admin/audit-logs/export`).
-  - Sao lưu 35 ngày, diễn tập khôi phục replay (`POST /api/v1/ops/recovery-drill`) và xuất gói thoát hệ thống (`src/ops/portable_exit.py`).
+  - Chạy diễn tập sự cố 4 giờ (`POST /api/v1/admin/incident-drill`), xuất audit log (`GET /api/v1/admin/audit-logs/export`), ghi nhận sự kiện mùa vụ/kênh (`POST /api/v1/monitoring/context-notes`).
+  - Sao lưu xoay vòng 35 ngày, diễn tập khôi phục replay (`POST /api/v1/ops/recovery-drill` với `RTO <= 4h`, `RPO <= 24h`, sẵn sàng `99.5%`) và xuất gói thoát hệ thống (`src/ops/portable_exit.py`).
+
+---
+
+## 6. Ghi nhận Biến động Mùa vụ/Kênh (`OPS 06`) & Quy trình Phân loại Thủ công Dự phòng (`Part 9` & Annex D)
+
+### A. Ghi nhận Biến động Mùa vụ và Kênh tiếp nhận (`OPS 06`)
+- Khi phát sinh mùa cao điểm (Tết Nguyên Đán, cuối quý, hội chợ triển lãm) hoặc thay đổi kênh tiếp nhận (`Website`, `Email`, `Phone`, `Trade Fair`, `Referral`, `Zalo`), các vai trò **`DATA_STEWARD`**, **`MODEL_REVIEWER`** hoặc **`ADMINISTRATOR`** kiểm tra cảnh báo trên `GET /api/v1/monitoring/drift` và ghi chú ngữ cảnh chính thức qua `POST /api/v1/monitoring/context-notes` (`SALES_READER` và `SUPERVISOR` báo cho `DATA_STEWARD`/`MODEL_REVIEWER` để ghi nhận, không trực tiếp ghi vào endpoint này — trả `HTTP 403`).
+- **Khóa cứng `auto_retrain_enabled = false`:** Mọi cảnh báo biến động mùa vụ/kênh không bao giờ kích hoạt tự động huấn luyện lại mô hình.
+
+### B. Quy trình Phân loại Thủ công Dự phòng & Xử lý Dịch vụ Khẩn cấp (`Part 9` & chú thích Annex D)
+- **Khi nào áp dụng:** Ngay khi hệ thống AI-02 bị gián đoạn, đang khóa sự cố **`INCIDENT_HOLD` (4 giờ)**, khóa dữ liệu cũ quá 24 giờ (`HOLD_STALE_DATA` / `HTTP 423`), hoặc đang khóa khôi phục bản sao lưu (**`HOLD_RESTORE_IN_PROGRESS` / `HTTP 503`**).
+- **Hành động bắt buộc của `SALES_READER` & `SUPERVISOR`:**
+  1. Chuyển ngay sang **phân loại thủ công (*manual triage*) trực tiếp trên CRM/ERP nguồn** và các kênh tiếp nhận gốc, **không chờ hệ thống AI-02 mở lại**.
+  2. **Xử lý ngay mọi yêu cầu dịch vụ/khẩn cấp (`TIER_0` / `urgent`, thay thế khẩn cấp, hồ sơ sát hạn hợp đồng)** theo đúng SLA hiện hữu của SongNhat.
+  3. Vẫn bắt buộc tự kiểm tra quyền liên hệ gốc hợp pháp trên CRM trước khi liên hệ khách hàng và ghi lại các hồ sơ đã xử lý/ngừng liên hệ.
+- **Đối chiếu đồng bộ lại khi dịch vụ khôi phục:**
+  1. `ADMINISTRATOR` thông báo dịch vụ đã mở khóa và ổn định; `DATA_STEWARD` nạp bản xuất CSV mới nhất từ CRM nguồn (không ghi đè trạng thái mới hơn theo `DAT 07`).
+  2. `SUPERVISOR` và `SALES_READER` đối chiếu các hồ sơ đã xử lý thủ công (cập nhật trạng thái rà soát hoặc thực hiện chặn khẩn cấp `POST /api/v1/workspace/block` nếu có yêu cầu rút đồng ý phát sinh trong thời gian gián đoạn) để đồng bộ 100% giữa CRM nguồn và hàng đợi AI-02 (chi tiết tại [operations_runbook.md](./operations_runbook.md) Mục 6).

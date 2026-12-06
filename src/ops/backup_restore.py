@@ -15,6 +15,14 @@ VN_TZ = timezone(timedelta(hours=7))
 BACKUP_RETENTION_DAYS = 35
 RTO_HOURS = 4
 RPO_HOURS = 24
+AVAILABILITY_TARGET_PCT = 99.5
+
+OPS07_SLA_TARGETS = {
+    "availability_target_pct": AVAILABILITY_TARGET_PCT,
+    "rto_hours": RTO_HOURS,
+    "rpo_hours": RPO_HOURS,
+    "backup_retention_days": BACKUP_RETENTION_DAYS,
+}
 
 ANNEX_C_RETENTION_POLICY = {
     "raw_exports_retention_days": 30,
@@ -201,11 +209,13 @@ def create_sqlite_backup(
         "created_at": ts.isoformat(),
         "expires_at": expires_at,
         "retention_days": BACKUP_RETENTION_DAYS,
+        "availability_target_pct": AVAILABILITY_TARGET_PCT,
         "rto_hours": RTO_HOURS,
         "rpo_hours": RPO_HOURS,
         "wal_safe": True,
         "pruned_expired_files": pruned_files,
         "annex_c_retention_policy": ANNEX_C_RETENTION_POLICY,
+        "sla_targets": dict(OPS07_SLA_TARGETS),
     }
     meta_path = out_dir / f"songnhat_backup_{stamp}.manifest.json"
     meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -444,12 +454,14 @@ def run_recovery_drill(
         "sha256_verified": restore_res["sha256_verified"],
         "replayed_blocks": restore_res["replayed_blocks"],
         "replayed_deletions": restore_res["replayed_deletions"],
+        "availability_target_pct": AVAILABILITY_TARGET_PCT,
         "rto_elapsed_seconds": elapsed_sec,
         "rto_target_hours": RTO_HOURS,
         "rto_passed": rto_passed,
         "rpo_hours_estimate": rpo_hours_est,
         "rpo_target_hours": RPO_HOURS,
         "rpo_passed": rpo_passed,
+        "sla_targets": dict(OPS07_SLA_TARGETS),
         "api_locked_during_restore": restore_res["api_locked_during_restore"],
         "triggered_by": triggered_by,
         "executed_at": ts.isoformat(),

@@ -28,7 +28,13 @@ from src.services.queue_service import (
 import json
 import pandas as pd
 from src.models.serving_router import resolve_serving_route
-from src.monitoring.drift_monitor import assess_mature_ranking_drift, compute_daily_monitoring_snapshot, persist_daily_drift_snapshot
+from src.monitoring.drift_monitor import (
+    assess_mature_ranking_drift,
+    compute_daily_monitoring_snapshot,
+    list_seasonality_channel_notes,
+    persist_daily_drift_snapshot,
+    record_seasonality_channel_note,
+)
 from src.pilot.pilot_tracker import assign_or_get_pilot_treatment, log_pilot_effort_session, record_exposure_log, summarize_pilot_20bd
 from src.models.shadow_runner import ensure_batch_run_table, ensure_shadow_score_table
 from src.security.auth import (
@@ -54,6 +60,10 @@ import re
 from src.ops.backup_restore import (
     is_restore_in_progress,
     run_recovery_drill,
+)
+from src.ops.portable_exit import (
+    export_portable_exit_bundle,
+    verify_bundle_with_neutral_reader,
 )
 from src.security.incident_hold import (
     activate_emergency_hold,
@@ -456,6 +466,7 @@ def get_queue(
         else:
             warning = None
 
+        can_read_explanations = (_auth is None) or has_permission(_auth.role, "explanations:read")
         items: list[dict[str, Any]] = []
         if not is_stale:
             for idx, entry in enumerate(active_queue[:limit], start=1):
@@ -471,7 +482,8 @@ def get_queue(
                         "source_cutoff": source_cutoff,
                         "is_urgent": bool(entry["tier0_bypass"]),
                         "is_blocked": False,
-                        "reasons": list(entry.get("reasons") or []),
+                        "reasons": list(entry.get("reasons") or []) if can_read_explanations else [],
+                        "explanations_redacted": not can_read_explanations,
                         "t0_time": str(entry.get("t0_time") or ""),
                     }
                 )
@@ -485,6 +497,7 @@ def get_queue(
             "rule_version": RULE_VERSION,
             "model_version": route_decision.model_version,
             "scoring_mode": route_decision.active_mode,
+            "explanations_redacted_for_role": not can_read_explanations,
             "quarantine_count": count_quarantine_rows(),
             "total": len(active_queue) if not is_stale else 0,
             "items": items,
@@ -1105,13 +1118,15 @@ def get_monitoring_drift(
         require_roles({"MODEL_REVIEWER", "ADMINISTRATOR", "SUPERVISOR", "DATA_STEWARD"}, enforce_flag_fn=is_rbac_enforced_on_v1)
     ),
 ) -> dict[str, Any]:
-    """PLPT-72 / OPS-06: Giám sát biến động khối lượng, tỷ lệ thiếu (>= 10pp), bao phủ (< 90%) và khóa cứng auto_retrain_enabled = false."""
+    """PLPT-72 / OPS-06: Giám sát biến động khối lượng, tỷ lệ thiếu (>= 10pp), bao phủ (< 90%), cơ cấu kênh/mùa vụ và khóa cứng auto_retrain_enabled = false."""
     db_path = get_db_path()
     ref_path = Path(__file__).resolve().parents[2] / "artifacts" / "reference" / "drift_reference_baseline.json"
     ref_missing: dict[str, float] = {}
+    ref_channel_mix: dict[str, float] = {}
     if ref_path.exists():
         ref_data = json.loads(ref_path.read_text(encoding="utf-8"))
         ref_missing = {str(k): float(v) for k, v in (ref_data.get("reference_missingness_pct") or {}).items()}
+        ref_channel_mix = {str(k): float(v) for k, v in (ref_data.get("reference_channel_mix") or {}).items()}
 
     enq_df = pd.DataFrame()
     out_df = pd.DataFrame()
@@ -1128,9 +1143,12 @@ def get_monitoring_drift(
                 if has_raw_out:
                     out_df = pd.read_sql_query("SELECT * FROM raw_outcomes", conn)
 
+    context_notes = list_seasonality_channel_notes(db_path, limit=20) if db_path.exists() else []
     snap = compute_daily_monitoring_snapshot(
         enq_df,
         reference_missingness_pct=ref_missing,
+        reference_channel_mix=ref_channel_mix or None,
+        context_notes=context_notes,
     )
     if db_path.exists():
         snap["snapshot_id"] = persist_daily_drift_snapshot(str(db_path), snap)
@@ -1149,11 +1167,53 @@ def get_monitoring_drift(
 
     return {
         **snap,
+        "channel_mix_distribution": snap.get("channel_mix_distribution", {}),
+        "channel_shift_alerts": snap.get("channel_shift_alerts", []),
+        "seasonality_and_channel_notes": context_notes,
         "ranking_drift_status": mature_status.get("ranking_drift_status", "DEFERRED_UNTIL_60D_MATURITY"),
         "mature_60d_status": mature_status,
         "auto_retrain_enabled": False,
         "auto_retrain_allowed": False,
     }
+
+
+@app.post("/api/v1/monitoring/context-notes")
+def post_monitoring_context_note(
+    payload: dict[str, Any] = Body(...),
+    auth: AuthContext | None = Depends(
+        require_roles({"DATA_STEWARD", "MODEL_REVIEWER", "ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """OPS-06: Ghi nhận chính thức biến động mùa vụ, lễ Tết VN hoặc thay đổi kênh tiếp nhận (khóa auto_retrain_enabled = false)."""
+    _assert_not_restoring()
+    db_path = get_db_path()
+    actor_role = auth.role if auth is not None else "ADMINISTRATOR"
+    actor_user = auth.user_id if auth is not None else "ADMINISTRATOR"
+
+    try:
+        note = record_seasonality_channel_note(
+            db_path,
+            note_type=str(payload.get("note_type") or ""),
+            summary=str(payload.get("summary") or ""),
+            actor_role=actor_role,
+            effective_date=payload.get("effective_date"),
+            channel=payload.get("channel"),
+            seasonality_tag=payload.get("seasonality_tag"),
+            actor_user_id=actor_user,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    record_security_audit_log(
+        db_path,
+        event_type="MONITORING_CONTEXT_NOTE_CREATED",
+        user_id=actor_user,
+        role=actor_role,
+        endpoint="/api/v1/monitoring/context-notes",
+        status_code=200,
+        detail=f"note_id={note['id']} type={note['note_type']} channel={note['channel'] or '-'} tag={note['seasonality_tag'] or '-'}",
+    )
+    return note
 
 
 # ============================================================================
@@ -1356,6 +1416,55 @@ def get_training_dataset_metadata(
     }
 
 
+@app.post("/api/v1/ops/portable-exit")
+def post_ops_portable_exit_export(
+    payload: dict[str, Any] = Body(default={}),
+    auth: AuthContext | None = Depends(
+        require_roles({"ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """OPS-08 / SEC-01: Xuất gói bàn giao/rời hệ thống trung lập (UTF-8 CSV + JSON + SHA-256), chỉ ADMINISTRATOR có quyền ops:exit_export."""
+    _assert_not_restoring()
+    if auth is not None and not has_permission(auth.role, "ops:exit_export"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Vai trò {auth.role} không có quyền ops:exit_export.",
+        )
+
+    db_path = get_db_path()
+    if not db_path.exists():
+        raise HTTPException(status_code=503, detail=f"Database not found: {db_path}")
+
+    project_root = Path(__file__).resolve().parents[2]
+    export_dir = _resolve_safe_dir(
+        payload.get("export_dir"),
+        project_root / "artifacts" / "handover" / "portable_exit_bundle",
+        project_root,
+    )
+    actor = auth.user_id if auth else "ADMINISTRATOR"
+
+    manifest = export_portable_exit_bundle(db_path, export_dir)
+    verification = verify_bundle_with_neutral_reader(export_dir)
+    record_security_audit_log(
+        db_path,
+        event_type="OPS_PORTABLE_EXIT_EXPORT",
+        user_id=actor,
+        role=auth.role if auth else None,
+        endpoint="/api/v1/ops/portable-exit",
+        status_code=200,
+        detail=f"tables={len(manifest.get('tables', {}))} verified={verification.get('verified')}",
+    )
+    return {
+        "status": "EXPORTED_AND_VERIFIED" if verification.get("verified") else "EXPORTED_WITH_WARNINGS",
+        "access_permission": "ops:exit_export",
+        "export_dir": str(export_dir),
+        "manifest_file": manifest["manifest_file"],
+        "tables_exported": sorted(manifest.get("tables", {}).keys()),
+        "files_count": len(manifest.get("files", [])),
+        "neutral_reader_verification": verification,
+    }
+
+
 @app.get("/api/v1/admin/audit-logs/export")
 def export_admin_audit_logs(
     format: str = Query(default="json", pattern="^(json|csv)$"),
@@ -1368,6 +1477,11 @@ def export_admin_audit_logs(
     (đầy đủ sự kiện 401/403, block, override, fallback, batch failure; lọc sạch PII cấm & secret).
     """
     _assert_not_restoring()
+    if auth is not None and not has_permission(auth.role, "audit:export"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Vai trò {auth.role} không có quyền audit:export.",
+        )
     db_path = get_db_path()
     actor = auth.user_id if auth else "ADMINISTRATOR"
     events: list[dict[str, Any]] = []

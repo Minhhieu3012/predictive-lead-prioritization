@@ -1,7 +1,7 @@
-# Sổ tay Vận hành & Khôi phục Hệ thống (`PLPT-93` / `DEL 04` / `OPS 07`)
+# Sổ tay Vận hành & Khôi phục Hệ thống (`PLPT-93` / `DEL 04` / `OPS 06` / `OPS 07` / `Part 9`)
 
-* **Khung giờ vận hành chuẩn:** `08:00 – 17:00` (giờ Việt Nam, `UTC+7`), Thứ Hai – Thứ Sáu (trừ ngày lễ trong `src/config/vn_holidays.py`).
-* **Mục tiêu sẵn sàng (SLA):** `99.5%` trong giờ làm việc `08:00 – 17:00` VN (`RTO <= 4 giờ`, `RPO <= 24 giờ`).
+* **Khung giờ vận hành chuẩn:** `08:00 – 17:00` (giờ Việt Nam, `UTC+7`), Thứ Hai – Thứ Sáu (trừ ngày lễ trong [`src/config/vn_holidays.py`](../../src/config/vn_holidays.py)).
+* **Mục tiêu sẵn sàng (SLA — Part 7 & Annex D):** **`99.5%`** trong giờ làm việc `08:00 – 17:00` giờ Việt Nam (`AVAILABILITY_TARGET_PCT = 99.5`), **`RTO <= 4 giờ`**, **`RPO <= 24 giờ`**, lưu trữ bản sao lưu SQLite WAL-safe xoay vòng **`35 ngày`** ([`src/ops/backup_restore.py`](../../src/ops/backup_restore.py)).
 
 ---
 
@@ -10,9 +10,10 @@
 1. **08:00 – 08:30 (Nạp dữ liệu & Kiểm tra độ tươi):**
    - Data Steward chạy `py -m src.ingest.csv_validator` và `py -m src.ingest.deduplicator` từ `enquiries_snapshot.csv` & `outcome_events.csv`.
    - Kiểm tra hàng đợi `Quarantine` và `steward_review_queue`.
-   - Nếu dữ liệu nguồn cũ hơn `24 giờ`, hệ thống tự động khóa hàng đợi với trạng thái `HOLD_STALE_DATA`.
-2. **08:30 – 16:30 (Phục vụ Sales & Giám sát Drift):**
-   - Kiểm tra `GET /api/v1/monitoring/drift`: xác nhận `score_coverage_pct >= 90%`, không có cảnh báo thiếu dữ liệu tăng `>= 10 pp`, và `auto_retrain_enabled = false`.
+   - Nếu dữ liệu nguồn cũ hơn `24 giờ`, hệ thống tự động khóa hàng đợi với trạng thái `HOLD_STALE_DATA` (`HTTP 423`).
+2. **08:30 – 16:30 (Phục vụ Sales, Giám sát Drift & Biến động Mùa vụ/Kênh `OPS 06`):**
+   - Kiểm tra `GET /api/v1/monitoring/drift`: xác nhận `score_coverage_pct >= 90%`, không có cảnh báo thiếu dữ liệu tăng `>= 10 pp`, theo dõi tỷ trọng kênh (`channel_mix_distribution`, cảnh báo `CHANNEL_MIX_SHIFT >= 10 pp`), bối cảnh mùa vụ/lễ Tết VN (`seasonality_and_channel_context`), và **`auto_retrain_enabled = false`**.
+   - Khi có sự kiện mùa vụ hoặc thay đổi kênh tiếp nhận, ghi nhận chính thức qua `POST /api/v1/monitoring/context-notes` (xem Mục 5).
    - Theo dõi `GET /api/v1/admin/security-readiness` và `GET /api/v1/admin/incident-hold`.
 3. **16:30 – 17:00 (Sao lưu xoay vòng 35 ngày):**
    - Administrator chạy `create_sqlite_backup("data/songnhat.db", "data/backups")` để tạo bản sao lưu WAL-safe kèm SHA-256 và tự động dọn bản quá `35 ngày` theo Annex C.
@@ -22,10 +23,10 @@
 ## 2. Quy trình Rollback & Ứng phó sự cố 4 giờ (`SEC 08`)
 
 1. **Rollback về Rules Baseline:** Nếu phát hiện sai lệch điểm số hoặc drift vượt ngưỡng, Model Reviewer gọi `POST /api/v1/shadow/fallback` để ép chế độ phục vụ về `RULES_BASELINE`.
-2. **Diễn tập / Kích hoạt khóa sự cố 4 giờ (`HOLD_STALE_DATA`):**
-   - **Giờ 0–1:** Gọi `POST /api/v1/admin/incident-hold` (`action="activate"`) hoặc `POST /api/v1/admin/incident-drill` (gắn cờ `is_drill=true` khi diễn tập).
+2. **Diễn tập / Kích hoạt khóa sự cố 4 giờ (`INCIDENT_HOLD` / `HOLD_STALE_DATA`):**
+   - **Giờ 0–1:** Gọi `POST /api/v1/admin/incident-hold` (`action="activate"`) hoặc `POST /api/v1/admin/incident-drill` (gắn cờ `is_drill=true` khi diễn tập). Song song, kích hoạt ngay **quy trình phân loại thủ công dự phòng & xử lý dịch vụ khẩn cấp** cho đội Sales (Mục 6).
    - **Giờ 1–2:** Chốt `GET /api/v1/admin/audit-logs/export` và chặn khẩn cấp tài khoản/hồ sơ liên quan (`POST /api/v1/workspace/block`).
-   - **Giờ 2–4:** Gửi thông báo Purchaser qua `action="notify"` và xuất `incident_drill_report.json/.md`.
+   - **Giờ 2–4:** Gửi thông báo Purchaser qua `action="notify"` trong hạn **`<= 4 giờ trôi qua` (*elapsed hours*)** và xuất `incident_drill_report.json/.md`.
 
 ---
 
@@ -33,7 +34,7 @@
 
 - **Chặn khẩn cấp tại chỗ (*Local Emergency Block*):** `SUPERVISOR` (trong phạm vi `team_id`/`assigned_accounts` được gán) hoặc `ADMINISTRATOR` gọi `POST /api/v1/workspace/block` (hoặc `POST /api/block`). Giao dịch được commit ngay vào bảng `blocked_accounts` trước khi trả phản hồi (kèm trường `limitation_notice`) và loại hồ sơ/tài khoản lập tức khỏi các lượt truy vấn hàng đợi tiếp theo.
 - **Các cơ chế khóa kiểm soát khác (`OPS 05`):**
-  - Tự động khóa ghi (`HOLD_STALE_DATA`, HTTP `423`) khi dữ liệu nguồn cũ hơn `24 giờ` hoặc đang bật khóa sự cố.
+  - Tự động khóa ghi (`HOLD_STALE_DATA`, HTTP `423`) khi dữ liệu nguồn cũ hơn `24 giờ` hoặc đang bật khóa sự cố (`INCIDENT_HOLD`).
   - Tự động khóa API (`HOLD_RESTORE_IN_PROGRESS`, HTTP `503`) trong quá trình khôi phục bản sao lưu và replay danh sách chặn/xóa.
 
 > **Lưu ý giới hạn vận hành Chặn khẩn cấp (`USR 07` / `OPS 05` — RFP Trang 7 & Trang 22):**
@@ -44,7 +45,58 @@
 
 ---
 
-## 4. Quy trình Khôi phục & Giới hạn SEC 07 (`OPS 07`)
+## 4. Quy trình Diễn tập Khôi phục Bản sao lưu & Giới hạn `SEC 07` (`OPS 07` — Part 7 & Annex D)
 
-- Khi khôi phục (`restore_backup_with_restriction_replay()` hoặc `POST /api/v1/ops/recovery-drill`), hệ thống tự động khóa API (`HOLD_RESTORE_IN_PROGRESS` / HTTP `503`), kiểm tra SHA-256, chạy lại toàn bộ `blocked_accounts` & `deletion_withdrawal_logs`, ghi `recovery_audit_logs`, rồi mới mở lại quyền truy cập.
-- **Giới hạn bắt buộc (`SEC 07`):** Hệ thống không cam kết xóa tuyệt đối dữ liệu khỏi artifact mô hình đã huấn luyện (*no perfect machine unlearning*). Khi có yêu cầu xóa dữ liệu chủ thể, phải đồng bộ xóa trên bảng vận hành và đánh giá thu hồi artifact ML nếu cần.
+1. **Mục tiêu cam kết bắt buộc:**
+   - **Sẵn sàng (SLA):** **`99.5%`** trong khung giờ làm việc `08:00 – 17:00` giờ VN (`AVAILABILITY_TARGET_PCT = 99.5`).
+   - **Khôi phục thảm họa:** **`RTO <= 4 giờ`**, **`RPO <= 24 giờ`**, chu kỳ lưu trữ bản sao lưu SQLite WAL-safe xoay vòng **`35 ngày`** kèm mã băm SHA-256.
+2. **Quy trình 5 bước diễn tập & khôi phục thực tế (`restore_backup_with_restriction_replay()` / `POST /api/v1/ops/recovery-drill`):**
+   1. **Khóa API phục vụ:** Hệ thống tự động bật trạng thái `HOLD_RESTORE_IN_PROGRESS` (mọi yêu cầu phục vụ trả `HTTP 503`); đội Sales thực hiện phân loại thủ công dự phòng trên CRM nguồn (xem Mục 6).
+   2. **Xác minh toàn vẹn SHA-256:** Kiểm tra checksum SHA-256 của tệp sao lưu WAL-safe trước khi khôi phục.
+   3. **Khôi phục cơ sở dữ liệu:** Phục hồi bản sao lưu vào đích cô lập (khi diễn tập) hoặc cơ sở dữ liệu phục vụ (khi khôi phục sự cố).
+   4. **Chạy lại (Replay) bắt buộc trước khi mở khóa API (`SEC 07` / `OPS 07`):** Chạy lại **toàn bộ lệnh hạn chế (`blocked_accounts`) và xóa/rút lại đồng ý (`deletion_withdrawal_logs`)** lên cơ sở dữ liệu vừa khôi phục; kiểm chứng xác nhận **`0` hồ sơ bị chặn/xóa tái xuất hiện**.
+   5. **Ghi nhật ký kiểm toán & Mở khóa:** Ghi biên bản kiểm toán vào `recovery_audit_logs` (đo `rto_elapsed_seconds`, `rpo_hours_estimate`, `replayed_blocks`, `replayed_deletions`, `api_locked_during_restore = true`) rồi mới gỡ khóa `HOLD_RESTORE_IN_PROGRESS`.
+3. **Lộ trình hoàn thiện vận hành (`Sprint 5`, `WP 06`, tuần 10–12):**
+   - Nền tảng sao lưu và nhật ký xóa được thiết lập ở Sprint 4 và chuyển tiếp hoàn thiện quy trình diễn tập khôi phục tự động + kiểm chứng replay tại **Sprint 5 (`WP 06`, tuần 10–12)**; khi lên hạ tầng Cloud VN sản xuất, `ADMINISTRATOR` phải chạy lại diễn tập thực tế trên hạ tầng thật trước khi đóng Gate G4.
+4. **Giới hạn & Tác động lên mô hình đã huấn luyện (`SEC 07` / Annex F):**
+   - Mô hình chỉ dùng đặc trưng pre-`t0` đã khử PII (không lưu PII trong trọng số), nhưng hệ thống công bố trung thực không cam kết *machine unlearning* tuyệt đối trên artifact mô hình đã huấn luyện trước đó.
+   - Bản ghi bị hạn chế/xóa bị chặn lập tức ở tầng phục vụ/chấm điểm; hệ thống **không tự động retrain (`auto_retrain_enabled = false`)**. Nếu khối lượng xóa/rút lại ảnh hưởng đáng kể tới tập huấn luyện hoặc chất lượng xếp hạng, `MODEL_REVIEWER` & `ADMINISTRATOR` đánh giá có kiểm soát để quyết định khóa ngay về `FALLBACK_RULES_BASELINE` hoặc huấn luyện lại thủ công kèm tái duyệt Gate G1.
+
+---
+
+## 5. Quy trình Ghi nhận Biến động Mùa vụ & Kênh tiếp nhận (`OPS 06`)
+
+1. **Giám sát tự động hằng ngày (`GET /api/v1/monitoring/drift`):**
+   - Theo dõi `daily_volume`, `missingness_delta` (`>= +10 pp`), `score_coverage_pct` (`< 90%`), phân bố tỷ trọng kênh tiếp nhận (`channel_mix_distribution`), cảnh báo lệch tỷ trọng kênh **`CHANNEL_MIX_SHIFT`** (`>= 10.0 pp` so với baseline), bối cảnh tháng/quý/lễ Tết Việt Nam (`seasonality_and_channel_context`), và lịch sử ghi chú (`seasonality_and_channel_notes`).
+   - Đánh giá trôi dạt chất lượng xếp hạng bị hoãn có chủ đích đến khi đủ nhãn chín 60 ngày (`DEFERRED_UNTIL_60D_MATURITY`).
+2. **Ghi nhận sự kiện mùa vụ & thay đổi kênh (`POST /api/v1/monitoring/context-notes`):**
+   - **Vai trò được phép (RBAC):** Chỉ `DATA_STEWARD`, `MODEL_REVIEWER`, `ADMINISTRATOR` (hệ thống trả `HTTP 401` nếu truy cập Direct URL và `HTTP 403` đối với `SALES_READER` / `SUPERVISOR`).
+   - **Khi nào bắt buộc ghi nhận:** Cao điểm mùa vụ (Tết Nguyên Đán, cuối quý/cuối năm tài chính, mùa bảo trì nhà máy, hội chợ triển lãm thương mại), thay đổi hoặc mở/đóng kênh tiếp nhận (`Website`, `Email`, `Phone`, `Trade Fair`, `Referral`, `Zalo`), hoặc chiến dịch marketing làm biến động cơ cấu hồ sơ.
+   - **Nội dung ghi nhận (`monitoring_context_notes`):** `note_type` (`SEASONALITY` / `CHANNEL_CHANGE` / `MIXED`), `summary`, `effective_date`, `channel`, `seasonality_tag` — được tự động ghi vết vào `security_audit_logs`.
+3. **Khóa cứng cấm tự động huấn luyện lại (`auto_retrain_enabled = false`):**
+   - Mọi cảnh báo `CHANNEL_MIX_SHIFT` hoặc ghi chú mùa vụ/kênh chỉ kích hoạt rà soát vận hành của `MODEL_REVIEWER` / `DATA_STEWARD` và (nếu cần) chuyển có kiểm soát về `RULES_BASELINE` (`POST /api/v1/shadow/fallback`). Hệ thống **tuyệt đối không tự động huấn luyện lại mô hình**.
+
+---
+
+## 6. Quy trình Phân loại Thủ công Dự phòng & Xử lý Dịch vụ Khẩn cấp (`Part 9` & Chú thích Annex D)
+
+Hệ thống SongNhat AI-02 chỉ là công cụ hỗ trợ sắp xếp thứ tự nội bộ (*Human-in-the-loop*), **tuyệt đối không được trở thành điểm nghẽn đơn lẻ chặn hoạt động kinh doanh hay xử lý yêu cầu khẩn cấp của khách hàng**.
+
+### 6.1. Điều kiện kích hoạt chế độ dự phòng thủ công
+Kích hoạt ngay lập tức khi xảy ra bất kỳ tình huống nào sau đây:
+- Hệ thống SongNhat AI-02 tạm ngừng hoạt động hoặc gián đoạn kết nối.
+- Hệ thống đang ở trạng thái khóa sự cố **`INCIDENT_HOLD`** (trong cửa sổ xử lý 4 giờ theo `SEC 08`).
+- Hệ thống đang khóa dữ liệu quá hạn 24 giờ (**`HOLD_STALE_DATA` / `HTTP 423`**).
+- Hệ thống đang khóa khôi phục bản sao lưu và replay danh sách chặn/xóa (**`HOLD_RESTORE_IN_PROGRESS` / `HTTP 503`**).
+
+### 6.2. Quy trình thực thi trong thời gian gián đoạn
+1. **Chuyển ngay sang phân loại thủ công (*Manual Triage*):** `SUPERVISOR` thông báo cho nhóm `SALES_READER` chuyển trực tiếp sang làm việc trên **CRM/ERP nguồn** và các hộp thư/kênh tiếp nhận gốc (`Email`, `Phone`, `Website`, `Zalo`, `Direct Sales`) mà **không chờ hệ thống AI-02 khôi phục**.
+2. **Xử lý ngay mọi yêu cầu dịch vụ/khẩn cấp theo SLA hiện hữu:** Mọi yêu cầu khẩn cấp (`TIER_0` / `is_urgent_replacement`, sự cố dừng máy, yêu cầu dịch vụ khẩn, hồ sơ sát hạn hợp đồng `contract_due_date`) phải được ưu tiên tiếp nhận và xử lý ngay lập tức theo đúng SLA dịch vụ hiện hành của SongNhat.
+3. **Kiểm tra quyền liên hệ gốc tại CRM:** Trước mọi thao tác liên hệ khách hàng trong chế độ thủ công, nhân viên vẫn bắt buộc kiểm tra trạng thái quyền liên hệ hợp pháp nguồn chuẩn trên CRM gốc và lưu lại hồ sơ đã xử lý/từ chối liên hệ.
+
+### 6.3. Đối chiếu đồng bộ lại khi dịch vụ khôi phục
+1. **Xác nhận mở khóa dịch vụ:** `ADMINISTRATOR` xác nhận `GET /api/v1/admin/security-readiness` đạt chuẩn (đã hoàn tất replay `blocked_accounts` & `deletion_withdrawal_logs` nếu phục hồi từ backup) và thông báo gỡ chế độ dự phòng cho `SUPERVISOR` & `DATA_STEWARD`.
+2. **Nạp đồng bộ CSV từ CRM nguồn:** `DATA_STEWARD` xuất và nạp cặp tệp `enquiries_snapshot.csv` & `outcome_events.csv` mới nhất (cơ chế nạp tăng trưởng bất biến `DAT 07` đảm bảo không ghi đè trạng thái mới hơn bằng dữ liệu cũ).
+3. **Đối chiếu trạng thái xử lý & lệnh chặn phát sinh:** `SUPERVISOR` và `SALES_READER` rà soát các yêu cầu đã xử lý thủ công trong thời gian gián đoạn (ghi nhận kết quả rà soát hoặc thực hiện `POST /api/v1/workspace/block` ngay cho các yêu cầu rút đồng ý/ngừng liên hệ phát sinh trong lúc hệ thống ngừng) để hàng đợi AI-02 khớp 100% với CRM nguồn.
+
+> *Quy trình này đồng bộ với Hướng dẫn 5 Vai trò tại [user_guide_5_roles.md](./user_guide_5_roles.md) (Mục 6) và Hồ sơ Gate G3/G4 tại [pilot_evidence_and_gate_g3_g4_dossier.md](../governance/pilot_evidence_and_gate_g3_g4_dossier.md).*

@@ -25,10 +25,11 @@
 
 ---
 
-## 3. Các quy tắc đã chốt & Ô thông tin chờ mở Gate G2 dữ liệu thật (`SEC 03`, `SEC 04`, `SEC 08`)
+## 3. Các quy tắc đã chốt & Ô thông tin chờ mở Gate G2 dữ liệu thật (`SEC 03`, `SEC 04`, `SEC 08`, Part 9)
 
 | Hạng mục | Quy tắc đã chốt (Sprint 5) | Ô thông tin thực tế |
 | :--- | :--- | :--- |
-| **Ranh giới SLA 2 giờ vs 4 giờ (`SEC 08`)** | **Mốc 2 giờ (SLA nội bộ):** Giờ 0–1 khóa API/export bằng `HOLD_STALE_DATA`; Giờ 1–2 chốt `security_audit_logs`, block tài khoản liên quan và cảnh báo Delivery Lead/Admin.<br>**Mốc 4 giờ (SLA hợp đồng):** Bắt buộc gửi báo cáo chính thức cho **SongNhat (Purchaser)** trong vòng tối đa 4 giờ kể từ lúc nhận biết sự cố theo `SEC 08`. | Đã áp dụng chuẩn trong `src/security/incident_hold.py`. |
+| **Sự cố dữ liệu / kiểm soát chấm điểm nghiêm trọng (`SEC 08` — RFP Trang 9)** | Hạn thông báo chính thức cho **SongNhat (Purchaser)** trong **`<= 4 giờ trôi qua` (*elapsed hours*)** kể từ lúc nhận biết sự cố (kết hợp kiểm soát khoanh vùng & chốt nhật ký nội bộ trong Giờ 0–2: Giờ 0–1 khóa API/export bằng `HOLD_STALE_DATA`; Giờ 1–2 chốt `security_audit_logs`, block tài khoản liên quan và cảnh báo Delivery Lead/Admin; diễn tập gắn cờ `is_drill = true`). | Đã áp dụng chuẩn trong [`src/security/incident_hold.py`](../../src/security/incident_hold.py) & diễn tập tại [`artifacts/gate_g3/incident_drill_report.md`](../../artifacts/gate_g3/incident_drill_report.md). |
+| **Lỗi vận hành nghiêm trọng trong sản xuất (Part 9 — RFP Trang 11 / `DEL 06`)** | Áp dụng cho hỗ trợ vận hành sản xuất trong khung giờ **`08:00–17:00` giờ Việt Nam** các ngày làm việc thỏa thuận: xác nhận (*acknowledge*) trong **`<= 2 giờ làm việc` (*covered hours*)** và mục tiêu khoanh vùng (*containment*) trong **`<= 4 giờ làm việc` (*covered hours*)** — tách biệt hoàn toàn với đồng hồ *elapsed hours* của `SEC 08`. | Khung hỗ trợ & SLA sẵn sàng 99.5% ghi tại [`docs/handover/del05_del06_tco_sla_and_deletion_checklist.md`](../handover/del05_del06_tco_sla_and_deletion_checklist.md); chốt điều khoản hợp đồng trước Production. |
 | **Hạ tầng Cloud Việt Nam & Subprocessor (`SEC 04`)** | Khóa nguyên tắc lưu trữ, xử lý và sao lưu **100% tại Việt Nam**, cấm chuyển dữ liệu xuyên biên giới và cấm dùng LLM/AI ngoài cho lõi chấm điểm. | **Tên nhà cung cấp Cloud / Region VN & danh sách Subprocessor thực tế:** `[CHỜ SONGNHAT/PO ĐIỀN KHI MỞ GATE G2 DỮ LIỆU THẬT]` |
 | **Đầu mối nhận thông báo sự cố phía SongNhat (`SEC 08`)** | Chốt theo vai trò **Privacy & Security Owners + Purchaser Sponsor / Sales Owner**, kênh liên hệ `OFFICIAL_EMAIL` + hotline khẩn cấp. | **Họ tên & liên hệ cụ thể:** `[CHỜ SONGNHAT/PO ĐIỀN KHI MỞ GATE G2 DỮ LIỆU THẬT]` |

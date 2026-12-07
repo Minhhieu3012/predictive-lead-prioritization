@@ -78,6 +78,7 @@
         <button class="tab-btn" id="tab-btn-pipeline" data-view="pipeline" type="button">Sprint 2 · Pipeline</button>
         <button class="tab-btn" id="tab-btn-gate-g1" data-view="gate_g1" type="button">Sprint 3 · Gate G1</button>
         <button class="tab-btn" id="tab-btn-sprint4" data-view="sprint4" type="button">Sprint 4 · Security &amp; Ops</button>
+        <button class="tab-btn" id="tab-btn-sprint5" data-view="sprint5" type="button">Sprint 5 · Handover &amp; Gate G3/G4</button>
         <select id="overflow-toggle" class="overflow-select">
           <option value="false">Chỉ Top-K hôm nay</option>
           <option value="true">Toàn bộ hàng đợi đã chấm điểm</option>
@@ -632,6 +633,138 @@
         </div>
       </div>
 
+      <!-- Sprint 5 Handover & Gate G3/G4 Console Panel (PLPT-75..PLPT-78) -->
+      <div id="sprint5-panel" style="display:none;">
+        <div class="card">
+          <div class="pipeline-header">
+            <div>
+              <h3 class="card-title-sm">Bảng điều khiển Bàn giao Sprint 5 &amp; Chốt kép Gate G3 / Gate G4 (PLPT-75 → PLPT-78)</h3>
+              <p class="factor-ts">Trực quan hóa toàn bộ 4 mục nghiệm thu Sprint 5 ngay trên trình duyệt: Sao lưu 35 ngày &amp; Replay (OPS 07), Sự cố 4h &amp; Audit SHA-256 (SEC 08/04), Thoát hệ thống trung lập &amp; DEL 04–06 (OPS 08), và Hồ sơ Gate G3/G4 v1.3.0 + SEC 05 + Hồi quy toàn dự án.</p>
+            </div>
+            <div class="meta">
+              <span id="s5-env-mode" class="badge badge-info">ENV_MODE: -</span>
+              <span id="s5-dossier-ver-badge" class="badge badge-ok">Dossier: -</span>
+              <button id="btn-s5-refresh" type="button" class="btn-secondary btn-sm">Tải lại trạng thái</button>
+            </div>
+          </div>
+          <div id="s5-msg" class="msg"></div>
+        </div>
+
+        <!-- Phần A: PLPT-75 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Phần A — PLPT-75 (US-19): Sao lưu 35 ngày &amp; Diễn tập Khôi phục tái áp dụng lệnh chặn (OPS 07 / SEC 07)</h4>
+          <div class="kpi-row">
+            <span id="s5-sla-badge" class="badge badge-info">SLA 99.5% | RTO &le; 4h | RPO &le; 24h | Backup 35d</span>
+            <span id="s5-rto-badge" class="badge badge-ok">Đang tải...</span>
+            <span id="s5-p75-counts" class="kpi-pill">backups: 0 | blocked_accounts: 0 | deletion_logs: 0</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s5-run-recovery-drill" type="button" class="btn-primary">A.1 Chạy Diễn tập Khôi phục &amp; Replay thật (POST /api/v1/ops/recovery-drill)</button>
+            <button id="btn-s5-test-plpt75" type="button" class="btn-secondary dev-only-btn">[DEV] A.2 Chạy pytest test_plpt75_backup_replay.py (3/3)</button>
+          </div>
+          <div id="s5-stepA-msg" class="msg"></div>
+          <details class="pipe-details" open>
+            <summary>Bảng biên bản diễn tập khôi phục (recovery_audit_logs — khóa HTTP 503 &amp; 0 hồ sơ tái xuất hiện)</summary>
+            <table>
+              <thead><tr><th>drill_id</th><th>status</th><th>RTO (s)</th><th>RPO (h)</th><th>replayed_blocks</th><th>replayed_deletions</th><th>Khóa API</th><th>executed_at</th></tr></thead>
+              <tbody id="s5-recovery-logs-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary>Lịch lưu trữ đề xuất Annex C (30d / 12m / 24m / 35d — chờ Legal &amp; Records Owners SongNhat phê duyệt)</summary>
+            <table>
+              <thead><tr><th>Nhóm dữ liệu (Annex C)</th><th>Hạn mức đề xuất</th><th>Trạng thái phê duyệt pháp lý</th></tr></thead>
+              <tbody id="s5-annex-c-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Phần B: PLPT-76 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Phần B — PLPT-76 (US-20): Diễn tập Sự cố 4 giờ, Xuất Audit Log SHA-256 &amp; Hồ sơ Pháp lý VN (SEC 01 / SEC 04 / SEC 08)</h4>
+          <div class="kpi-row">
+            <span id="s5-inc-drill-badge" class="badge badge-ok">Đang tải...</span>
+            <span id="s5-inc-sha-pill" class="kpi-pill">SHA-256: -</span>
+            <span id="s5-sec04-badge" class="badge badge-info">SEC 04: VN 100% | Pilot 0 Subprocessor / 0 LLM</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s5-run-incident-drill" type="button" class="btn-danger">B.1 Chạy Diễn tập Sự cố 4h thật (POST /api/v1/admin/incident-drill)</button>
+            <button id="btn-s5-export-audit" type="button" class="btn-primary">B.2 Xuất Audit Log kèm SHA-256 (GET /api/v1/admin/audit-logs/export)</button>
+            <button id="btn-s5-security-readiness" type="button" class="btn-secondary">B.3 Xem Hồ sơ Pháp lý VN &amp; Đào tạo (GET /api/v1/admin/security-readiness)</button>
+            <button id="btn-s5-test-plpt76" type="button" class="btn-secondary dev-only-btn">[DEV] B.4 Chạy pytest PLPT-76 + Ma trận RBAC 5 bề mặt (3/3)</button>
+          </div>
+          <div id="s5-stepB-msg" class="msg"></div>
+          <details class="pipe-details" open>
+            <summary>Timeline diễn tập sự cố 4 giờ theo mốc Hour 0–4 (artifacts/gate_g3/incident_drill_report.json)</summary>
+            <table>
+              <thead><tr><th>Giai đoạn (Hour 0–4)</th><th>Thời điểm (UTC+7)</th><th>Hành động</th><th>Chi tiết kiểm chứng</th><th>Trạng thái</th></tr></thead>
+              <tbody id="s5-incident-phases-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Phần C: PLPT-77 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Phần C — PLPT-77 (US-21): Gói Bàn giao DEL 04–06, 0 Phụ thuộc Độc quyền &amp; Trình đọc trung lập (OPS 08)</h4>
+          <div class="kpi-row">
+            <span id="s5-exit-verified-badge" class="badge badge-ok">Đang tải...</span>
+            <span id="s5-prop-deps-badge" class="badge badge-info">Phụ thuộc độc quyền lõi: 0</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s5-run-portable-exit" type="button" class="btn-primary">C.1 Xuất &amp; Kiểm chứng Gói Thoát thật (POST /api/v1/ops/portable-exit)</button>
+            <button id="btn-s5-test-plpt77" type="button" class="btn-secondary dev-only-btn">[DEV] C.2 Chạy pytest test_plpt77_handover_exit.py (2/2 + Hygiene)</button>
+          </div>
+          <div id="s5-stepC-msg" class="msg"></div>
+          <details class="pipe-details" open>
+            <summary>Danh sách 5 tài liệu gói bàn giao trong thư mục docs/handover/</summary>
+            <table>
+              <thead><tr><th>Tệp tài liệu</th><th>Đường dẫn</th><th>Nội dung chính</th><th>Kích thước</th></tr></thead>
+              <tbody id="s5-handover-docs-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary>Công bố 10 thành phần Open-Source lõi (0 phụ thuộc độc quyền · 0 VND bản quyền — Part 6 / DEL 06)</summary>
+            <table>
+              <thead><tr><th>Thành phần</th><th>Giấy phép</th><th>Chi phí</th><th>Vai trò trong hệ thống</th></tr></thead>
+              <tbody id="s5-oss-stack-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Phần D: PLPT-78 -->
+        <div class="card">
+          <h4 class="pipeline-step-title">Phần D — PLPT-78 (US-22): Hồ sơ Bằng chứng DEL 03, Bảng SEC 05 (6 nhóm proxy), Gate G3/G4 v1.3.0 &amp; Hồi quy toàn dự án</h4>
+          <div class="kpi-row">
+            <span id="s5-cf40-badge" class="badge badge-ok">Control Fixtures: 40/40 (PASSED)</span>
+            <span id="s5-serving-mode-badge" class="badge badge-info">Serving: RULES_BASELINE | auto_retrain=false</span>
+            <span id="s5-g3-meta-pill" class="kpi-pill">Đang tải...</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-s5-view-dossier-json" type="button" class="btn-secondary">D.0 Xem trích đoạn Gate G3/G4 Dossier JSON (v1.3.0)</button>
+            <button id="btn-s5-regen-dossier" type="button" class="btn-secondary dev-only-btn">[DEV] D.1 Tái sinh Gate G3/G4 Dossier (generate_gate_g3_dossier.py)</button>
+            <button id="btn-s5-test-plpt78" type="button" class="btn-primary dev-only-btn">[DEV] D.2 Chạy pytest PLPT-78 + SEC 05 (10/10 + 604/604 links)</button>
+            <button id="btn-s5-full-regression" type="button" class="btn-primary dev-only-btn">[DEV] D.3 Hồi quy toàn dự án (pytest -q) + 40/40 Control Fixtures</button>
+          </div>
+          <div id="s5-stepD-msg" class="msg"></div>
+          <details class="pipe-details" open>
+            <summary>Bảng rà soát 6 nhóm biến đại diện loại trừ SEC 05 (tỷ lệ thiếu, độ bao phủ &amp; tỷ lệ đạt chuẩn 60 ngày — không tuyên bố công bằng thiếu căn cứ)</summary>
+            <table>
+              <thead><tr><th>Chiều phân khúc</th><th>Phân khúc</th><th>Số hồ sơ</th><th>Tỷ trọng</th><th>Thiếu DL</th><th>Bao phủ điểm</th><th>Yield 60d</th><th>Cờ rà soát</th></tr></thead>
+              <tbody id="s5-sec05-table-body"></tbody>
+            </table>
+          </details>
+        </div>
+
+        <!-- Hộp xem kết quả chi tiết Sprint 5 -->
+        <div class="card">
+          <div class="pipeline-header">
+            <strong>Kết quả kiểm chứng trực tiếp Sprint 5 (Recovery Drill / Incident 4h / Audit SHA-256 / Portable Exit / Dossier / Full Pytest)</strong>
+            <span id="s5-console-title" class="badge badge-info">Sẵn sàng</span>
+          </div>
+          <pre id="s5-console-output" class="console-pre">Bấm một nút kiểm chứng A, B, C hoặc D ở trên để xem kết quả JSON / Pytest trực quan ngay trên trình duyệt.</pre>
+        </div>
+      </div>
+
       <div class="card" id="queue-card">
         <table>
           <thead>
@@ -694,6 +827,7 @@
   <script src="./pipeline.js" defer></script>
   <script src="./gate_g1.js" defer></script>
   <script src="./sprint4.js" defer></script>
+  <script src="./sprint5.js" defer></script>
 </body>
 </html>
 

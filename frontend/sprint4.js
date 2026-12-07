@@ -68,12 +68,14 @@ async function loadSprint4Console() {
   const pipePanel = document.getElementById("pipeline-panel");
   const g1Panel = document.getElementById("gate-g1-panel");
   const s4Panel = document.getElementById("sprint4-panel");
+  const s5Panel = document.getElementById("sprint5-panel");
   if (!s4Panel) return;
 
   if (queueCard) queueCard.style.display = "none";
   if (monPanel) monPanel.style.display = "none";
   if (pipePanel) pipePanel.style.display = "none";
   if (g1Panel) g1Panel.style.display = "none";
+  if (s5Panel) s5Panel.style.display = "none";
   s4Panel.style.display = "block";
 
   try {

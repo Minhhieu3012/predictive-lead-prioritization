@@ -98,12 +98,13 @@ predictive-lead-prioritization/
 │       ├── operations_runbook.md
 │       ├── del05_del06_tco_sla_and_deletion_checklist.md
 │       └── portable_exit_guide.md
-├── frontend/                               # Giao diện Web Sales Workspace & Bảng điều khiển kiểm chứng Sprint 2–4
-│   ├── index.html                          # 7 tab: Active (K), Unscored, Quarantine, Monitoring, Sprint 2, 3, 4
+├── frontend/                               # Giao diện Web Sales Workspace & Bảng điều khiển kiểm chứng Sprint 2–5
+│   ├── index.html                          # 8 tab: Active (K), Unscored, Quarantine, Monitoring, Sprint 2, 3, 4, 5
 │   ├── app.js                              # Login RBAC, phân trang, giải thích MOD 06, review/override/block, drift
 │   ├── pipeline.js                         # Bảng điều khiển trực quan Sprint 2 (Ingest, Dedup, Rules, Block)
 │   ├── gate_g1.js                          # Bảng điều khiển trực quan Sprint 3 (Pre-t0, ML Train, Gate G1, 40 CF)
 │   ├── sprint4.js                          # Bảng điều khiển trực quan Sprint 4 (RBAC, Incident 4h, Shadow, Pilot 20BD)
+│   ├── sprint5.js                          # Bảng điều khiển trực quan Sprint 5 (OPS 07, SEC 08, OPS 08, Gate G3/G4)
 │   └── styles.css
 ├── scripts/
 │   ├── dev/                                # [SYNTHETIC_ONLY] Chỉ sinh dữ liệu giả lập kiểm thử, KHÔNG dùng cho dữ liệu thật
@@ -120,7 +121,8 @@ predictive-lead-prioritization/
 │   │   ├── main.py                         # Auth/RBAC, Workspace, Monitoring, Incident 4h, Recovery, Portable Exit
 │   │   ├── pipeline_routes.py              # Router Sprint 2 Pipeline Console
 │   │   ├── gate_g1_routes.py               # Router Sprint 3 Gate G1 Console
-│   │   └── sprint4_routes.py               # Router Sprint 4 Security & Ops Console
+│   │   ├── sprint4_routes.py               # Router Sprint 4 Security & Ops Console
+│   │   └── sprint5_routes.py               # Router Sprint 5 Handover & Gate G3/G4 Console
 │   ├── config/
 │   │   └── vn_holidays.py                  # Lịch ngày làm việc & ngày lễ Việt Nam (UTC+7)
 │   ├── ingest/                             # Tầng nạp, kiểm định schema, khử trùng & độ chín nhãn 60 ngày

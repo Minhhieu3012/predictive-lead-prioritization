@@ -1,41 +1,41 @@
 {
-  "drill_id": "DRILL-20261203T222311",
+  "drill_id": "DRILL-20261207T142050",
   "is_drill": true,
-  "incident_id": 1,
+  "incident_id": 5,
   "hold_code": "HOLD_STALE_DATA",
   "severity": "HIGH",
-  "scenario": "Diễn tập sự cố 4h: nghi ngờ sai lệch điểm số & rò rỉ phạm vi tài khoản (SEC 08)",
-  "triggered_by": "admin_sprint5",
+  "scenario": "Diễn tập sự cố 4h trực quan trên Sprint 5 Console (SEC 08)",
+  "triggered_by": "admin_01",
   "sla_hours_limit": 4.0,
   "within_4h_sla": true,
   "phases": {
     "hour_0_to_1_containment": {
-      "timestamp": "2026-12-03T22:53:11+07:00",
+      "timestamp": "2026-12-07T14:50:50+07:00",
       "action": "HOLD_STALE_DATA_ACTIVATED",
       "affected_scope": "ALL_QUEUES_AND_EXPORTS",
       "status": "VERIFIED"
     },
     "hour_1_to_2_forensics_and_block": {
-      "timestamp": "2026-12-03T23:53:11+07:00",
-      "security_audit_logs_preserved_count": 1,
+      "timestamp": "2026-12-07T15:50:50+07:00",
+      "security_audit_logs_preserved_count": 138,
       "blocked_account_drill": "ACCT-DRILL-SEC08",
       "status": "VERIFIED"
     },
     "hour_2_to_4_purchaser_notification": {
-      "timestamp": "2026-12-04T01:08:11+07:00",
+      "timestamp": "2026-12-07T17:05:50+07:00",
       "channel": "OFFICIAL_EMAIL_DRILL",
       "within_4h_sla": true,
       "status": "VERIFIED"
     }
   },
   "release": {
-    "incident_id": 1,
+    "incident_id": 5,
     "status": "RESOLVED",
-    "released_by": "admin_sprint5",
-    "released_at": "2026-12-04T01:53:11+07:00",
-    "resolution_note": "[DRILL:DRILL-20261203T222311] Hoàn tất diễn tập 4h; đã xác minh khóa/chặn/log trước khi mở lại.",
+    "released_by": "admin_01",
+    "released_at": "2026-12-07T17:50:50+07:00",
+    "resolution_note": "[DRILL:DRILL-20261207T142050] Hoàn tất diễn tập 4h; đã xác minh khóa/chặn/log trước khi mở lại.",
     "is_drill": true,
-    "drill_id": "DRILL-20261203T222311"
+    "drill_id": "DRILL-20261207T142050"
   },
   "sla_boundary": {
     "internal_2h_sla": "Giờ 0-1 khóa API/export bằng HOLD_STALE_DATA; Giờ 1-2 chốt security_audit_logs, block tài khoản & cảnh báo Delivery Lead/Admin",
@@ -45,5 +45,5 @@
     "Tên nhà cung cấp Cloud/Region VN & danh sách subprocessor thực tế: [CHỜ SONGNHAT/PO ĐIỀN KHI MỞ GATE G2 DỮ LIỆU THẬT]",
     "Họ tên & liên hệ cụ thể Privacy & Security Owners / Purchaser Sponsor phía SongNhat: [CHỜ SONGNHAT/PO ĐIỀN KHI MỞ GATE G2 DỮ LIỆU THẬT]"
   ],
-  "sha256_digest": "07dda90b5c8aba8d9d15ff4d0c8ccdfa5ff661372509dab1fb5327ff7a9abc3b"
+  "sha256_digest": "cc9c8ef3cbf573017a0224c91f6f27d82bc55015e94638b18c622abfc9a08bf9"
 }

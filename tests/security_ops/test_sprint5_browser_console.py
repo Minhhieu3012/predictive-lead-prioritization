@@ -34,6 +34,12 @@ def test_sprint5_console_static_assets_and_html():
     assert "loadSprint5Console" in js_res.text
     assert "/api/v1/sprint5/overview" in js_res.text
 
+    # Xác nhận form đăng nhập không tự fallback user_id rỗng -> chặn HTTP 400
+    app_js = client.get("/app.js").text
+    assert 'value.trim() || "sales_01"' not in app_js
+    assert "Vui lòng nhập Mã người dùng trước khi đăng nhập." in app_js
+    assert client.post("/api/v1/auth/login", json={"user_id": "   ", "role": "ADMINISTRATOR"}).status_code == 400
+
 
 def test_sprint5_overview_rbac_and_payload_completeness():
     client = TestClient(app)

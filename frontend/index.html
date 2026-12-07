@@ -23,12 +23,13 @@
         </select>
       </div>
       <div class="field field-spaced">
-        <label for="login-userid">Mã người dùng</label>
-        <input id="login-userid" type="text" value="sales_01" />
+        <label for="login-userid">Mã người dùng <span style="color:#c62828;">*</span></label>
+        <input id="login-userid" type="text" value="sales_01" placeholder="Nhập mã người dùng (vd: sales_01, admin_01)" required />
       </div>
       <div class="field field-spaced">
         <label for="login-password">Mật khẩu</label>
         <input id="login-password" type="password" placeholder="Nhập mật khẩu (bắt buộc ở Production)" />
+        <div class="factor-ts" style="margin-top:4px;">DEV: tùy chọn nếu tài khoản chưa có mật khẩu trong danh bạ nội bộ; Production hoặc tài khoản đã cấp mật khẩu: bắt buộc xác thực PBKDF2.</div>
       </div>
       <button id="btn-login" type="button" class="btn-primary">Đăng nhập phiên làm việc</button>
       <div id="login-msg" class="msg"></div>

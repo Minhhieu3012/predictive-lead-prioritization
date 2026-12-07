@@ -536,9 +536,36 @@ async function submitBlock() {
 }
 
 function initWorkspaceEvents() {
+  const defaultRoleUserIds = {
+    SALES_READER: "sales_01",
+    SUPERVISOR: "sup_north_01",
+    DATA_STEWARD: "steward_01",
+    MODEL_REVIEWER: "reviewer_01",
+    ADMINISTRATOR: "admin_01",
+  };
+  const defaultUserIdSet = new Set(Object.values(defaultRoleUserIds));
+  const loginRoleEl = document.getElementById("login-role");
+  const loginUserIdEl = document.getElementById("login-userid");
+  if (loginRoleEl && loginUserIdEl) {
+    loginRoleEl.addEventListener("change", () => {
+      const cur = loginUserIdEl.value.trim();
+      const suggested = defaultRoleUserIds[loginRoleEl.value] || "sales_01";
+      loginUserIdEl.placeholder = `Nhập mã người dùng (vd: ${suggested})`;
+      if (!cur || defaultUserIdSet.has(cur)) {
+        loginUserIdEl.value = suggested;
+      }
+    });
+  }
+
   document.getElementById("btn-login").addEventListener("click", async () => {
     const role = document.getElementById("login-role").value;
-    const userId = document.getElementById("login-userid").value.trim() || "sales_01";
+    const userIdInput = document.getElementById("login-userid");
+    const userId = (userIdInput ? userIdInput.value : "").trim();
+    if (!userId) {
+      showLogin("Vui lòng nhập Mã người dùng trước khi đăng nhập.");
+      if (userIdInput) userIdInput.focus();
+      return;
+    }
     const password = document.getElementById("login-password")?.value || "";
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: "POST",

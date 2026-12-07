@@ -612,6 +612,11 @@ def auth_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     import os as _os
     db_path = get_db_path()
     user_id = str(payload.get("user_id") or "").strip()
+    if not user_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng nhập Mã người dùng (user_id) trước khi đăng nhập.",
+        )
     role = str(payload.get("role") or "").strip().upper()
     team_id = str(payload.get("team_id") or "").strip() or None
     assigned_accounts = [str(a).strip() for a in (payload.get("assigned_accounts") or []) if str(a).strip()]

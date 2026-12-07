@@ -81,10 +81,13 @@ def test_plpt78_gate_g3_g4_dossier_and_docs_completeness(tmp_path: Path):
     assert sec04["cross_border_conditions"]["default_cross_border_transfer"] is False
     assert sec04["reference"] == "docs/governance/vietnam_compliance_and_subprocessor_dossier.md"
 
-    # Điểm 4: Part 8 / 10 / 13 phân tách Pilot 2/20 demo & 20/20 pytest vs. Gate G3 thật
+    # Điểm 4: Part 8 / 10 / 13 phân tách Pilot demo (0/20 trên CI sạch hoặc 2/20 trên DB cục bộ) & 20/20 pytest vs. Gate G3 thật
     pilot_cls = loaded["pilot_evidence_classification"]
+    observed_bd = int(pilot["observed_business_days"])
+    assert 0 <= observed_bd < 20
     assert pilot_cls["classification"] == "TECHNICAL_PIPELINE_VERIFICATION_ONLY"
-    assert pilot_cls["demo_db_business_days"] == "2/20"
+    assert pilot_cls["demo_db_business_days"] == f"{observed_bd}/20"
+    assert pilot_cls["demo_db_observed_business_days"] == observed_bd
     assert pilot_cls["automated_test_20bd_pipeline_verified"] is True
     assert pilot_cls["gate_g3_real_local_data_20bd_met"] is False
     assert "Part 8" in pilot_cls["part_8_requirement"]
@@ -258,6 +261,7 @@ def test_plpt78_gate_g3_g4_dossier_and_docs_completeness(tmp_path: Path):
         is True
     )
     assert persisted["unresolved_outcome_maturity"]["unresolved_unknown_outcomes_count"] == 50
+    assert persisted["pilot_evidence_classification"]["demo_db_business_days"] == "2/20"
     assert persisted["unresolved_outcome_maturity"]["pilot_real_outcomes_mature_60d"] is False
     assert persisted["annex_c_retention_approval"]["proposed_operational_limits_not_statutory"] is True
     assert (

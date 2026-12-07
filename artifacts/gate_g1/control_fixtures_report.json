@@ -1,0 +1,171 @@
+{
+  "suite_name": "PLPT_GATE_G1_40_CONTROL_FIXTURES",
+  "executed_at_utc": "2026-11-27T17:08:40Z",
+  "total_fixtures": 40,
+  "passed_count": 40,
+  "failed_count": 0,
+  "pass_rate_pct": 100.0,
+  "gate_g1_controls_status": "PASSED",
+  "results": [
+    {
+      "fixture_id": "CF-01",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-02",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-03",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-04",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-05",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-06",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-07",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-08",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-09",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-10",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-11",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-12",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-13",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-14",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-15",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-16",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-17",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-18",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-19",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-20",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-21",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-22",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-23",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-24",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-25",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-26",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-27",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-28",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-29",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-30",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-31",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-32",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-33",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-34",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-35",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-36",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-37",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-38",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-39",
+      "status": "PASSED"
+    },
+    {
+      "fixture_id": "CF-40",
+      "status": "PASSED"
+    }
+  ]
+}

@@ -1,9 +1,11 @@
 # SongNhat AI-02: Predictive Lead Prioritization (PLPT)
 
+[![CI & Gates G0-G4 Verification](https://github.com/Minhhieu3012/predictive-lead-prioritization/actions/workflows/ci-gates-verification.yml/badge.svg?branch=main)](https://github.com/Minhhieu3012/predictive-lead-prioritization/actions/workflows/ci-gates-verification.yml)
+
 Hệ thống hỗ trợ điều phối và xếp hạng ưu tiên yêu cầu hỏi mua hàng B2B (động cơ điện, biến tần, hộp số) cho doanh nghiệp **Song Nhật** (`songnhat.com.vn`), thiết kế theo chuẩn **Production ML / MLOps có quản trị rủi ro (Rules-First Baseline + Conditional Predictive ML sau Gate G1)** đối chiếu toàn bộ 14 phần và Phụ lục A–G của RFP SongNhat.
 
-- **Jira Workspace:** [PLPT Backlog](https://mjnkhieu3012.atlassian.net/jira/software/projects/PLPT/boards/34/backlog)
-- **Ngôn ngữ & Stack lõi (`0 VND` license):** Python 3.11+, FastAPI, Pandas, NumPy, SciPy, SQLite WAL (`data/songnhat.db`), Vanilla HTML/JS Workspace, Pytest (`122/122` tests + `40/40` Control Fixtures).
+- **Phiên bản bàn giao:** `v1.0.0-handover` · **Jira Workspace:** [PLPT Backlog](https://mjnkhieu3012.atlassian.net/jira/software/projects/PLPT/boards/34/backlog)
+- **Ngôn ngữ & Stack lõi (`0 VND` license):** Python 3.11+, FastAPI, Pandas, NumPy, SciPy, SQLite WAL (`data/songnhat.db`), Vanilla HTML/JS Workspace, Pytest (`126/126` tests + `40/40` Control Fixtures).
 - **Trạng thái phát hành hiện hành:** Khóa cứng **`FALLBACK_RULES_BASELINE` (`RULES_BASELINE`)** trên tập dữ liệu `SYNTHETIC_ONLY`; nhánh `PREDICTIVE_ML` chỉ mở sau khi đạt đủ Gate G0–G2 trên dữ liệu địa phương được phép của SongNhat (`Part 2`, `Part 8`, `Part 13`).
 - **Tổng mục lục hồ sơ RFP:** [`docs/README.md`](docs/README.md) · **Ma trận tuân thủ 56/56 mã RFP:** [`docs/governance/rfp_requirement_compliance_matrix.md`](docs/governance/rfp_requirement_compliance_matrix.md)
 
@@ -60,7 +62,7 @@ predictive-lead-prioritization/
 │   │   └── pilot_20_accounts_directory.json
 │   ├── gate_g3/                            # Hồ sơ tổng hợp Gate G3/G4 & diễn tập sự cố 4 giờ
 │   │   ├── README.md
-│   │   ├── gate_g3_g4_evidence_dossier.json # gate-g3-g4-v1.2.0 (SEC 04/05/07, OPS 06/07/08, Annex F)
+│   │   ├── gate_g3_g4_evidence_dossier.json # gate-g3-g4-v1.3.0 (SEC 04/05/07, OPS 06/07/08, DEL 05/06, Annex C/F)
 │   │   ├── incident_drill_report.json
 │   │   └── incident_drill_report.md
 │   ├── models/
@@ -156,13 +158,14 @@ predictive-lead-prioritization/
 │   └── ops/
 │       ├── backup_restore.py               # SLA 99.5%, RTO 4h, RPO 24h, sao lưu 35d, khóa 503 & replay chặn/xóa
 │       └── portable_exit.py                # Xuất 9 bảng UTF-8 CSV/JSON + SHA-256 & neutral reader stdlib-only
-├── tests/                                  # 122 bài pytest tự động + 40/40 Control Fixtures
+├── tests/                                  # 126 bài pytest tự động + 40/40 Control Fixtures
 │   ├── core_pipeline/                      # Pipeline sync, dedup, outcome_maturity (DAT 05), rules, emergency block, S2 UI
 │   ├── workspace_pilot/                    # Workspace K/10%/2BD/pagination, p95 <= 3.0s (60 & 1.000 rows), Pilot 20BD
 │   ├── ml_shadow/                          # Pre-t0, Gate G1 (1b & 2a–2g), Shadow/Fallback, OPS 02 5.000-row SLA, S3 UI
-│   ├── security_ops/                       # RBAC 5 roles, Incident 4h, Drift/OPS 06, SEC 05, Backup 35d, Exit, Dossier, Hardening
+│   ├── security_ops/                       # RBAC 5 roles, Incident 4h, Drift/OPS 06, SEC 05, Backup 35d, Exit, Dossier, S4/S5 UI
 │   └── control_fixtures/                   # Bộ 40 Control Fixtures (VN 02) & CF-09 Steward Dedup
-├── .github/workflows/                      # CI tự động chạy kiểm thử
+├── .github/workflows/
+│   └── ci-gates-verification.yml           # CI 4 jobs song song (G0–G4 & gitleaks) trên main & integration
 ├── .env.example                            # Mẫu biến môi trường (ENV_MODE, DATABASE_PATH, SESSION_SECRET_KEY, ...)
 ├── .gitignore                              # Chặn tuyệt đối .env thật, DB SQLite, CSV dữ liệu thật & quarantine
 ├── .pre-commit-config.yaml                 # Hook gitleaks + chặn commit file .env thật
@@ -202,22 +205,22 @@ pip install -r requirements.txt
 # 2. [SYNTHETIC_ONLY] Sinh dữ liệu giả lập kiểm thử pipeline cục bộ (KHÔNG dùng cho dữ liệu thật)
 python scripts/dev/generate_synthetic_data.py
 
-# 3. Chạy kiểm toán dữ liệu đầu vào (US-03), 40 Control Fixtures & Gate G1 / G3 Dossier
-python scripts/audit/us_03_check.py
-python scripts/audit/run_control_fixtures.py
-python scripts/audit/generate_gate_g3_dossier.py
-
-# 4. Chạy pipeline nạp CSV, gộp trùng & (tùy chọn) nạp danh bạ 20 tài khoản Pilot mẫu
+# 3. Chạy pipeline nạp CSV, gộp trùng & (tùy chọn) nạp danh bạ 20 tài khoản Pilot mẫu
 python -m src.ingest.csv_validator
 python -m src.ingest.deduplicator
 python scripts/ops/seed_pilot_accounts.py --db data/songnhat.db
 
-# 5. Chạy toàn bộ bộ kiểm thử tự động (122 tests + 40/40 Control Fixtures)
+# 4. Chạy kiểm toán dữ liệu đầu vào (US-03), 40 Control Fixtures & sinh hồ sơ Gate G3/G4
+python scripts/audit/us_03_check.py
+python scripts/audit/run_control_fixtures.py
+python scripts/audit/generate_gate_g3_dossier.py
+
+# 5. Chạy toàn bộ bộ kiểm thử tự động (126 tests + 40/40 Control Fixtures)
 python -m pytest -q
 
 # 6. Khởi động FastAPI server & giao diện Sales Workspace
 python -m uvicorn src.api.main:app --reload
 ```
 
-- **Giao diện Sales Workspace & Sprint 2–4 Consoles:** `http://127.0.0.1:8000/`
+- **Giao diện Sales Workspace & Sprint 2–5 Consoles:** `http://127.0.0.1:8000/`
 - **Tài liệu API tương tác (Swagger UI):** `http://127.0.0.1:8000/docs`

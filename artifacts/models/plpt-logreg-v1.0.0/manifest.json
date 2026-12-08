@@ -1,0 +1,39 @@
+{
+  "model_version": "plpt-logreg-v1.0.0",
+  "candidate_type": "REGULARIZED_LOGISTIC_REGRESSION",
+  "secondary_candidate_type": "DECISION_TREE_SHALLOW",
+  "random_seed": 42,
+  "training_cutoff_t0": "2026-08-31T23:59:59+07:00",
+  "mature_horizon_days": 60,
+  "training_row_count": 1162,
+  "positive_count": 192,
+  "negative_count": 970,
+  "train_cohort_counts": {
+    "total": 1162,
+    "positive": 192,
+    "negative": 970,
+    "mature_horizon_days": 60,
+    "g0_floor_met": true
+  },
+  "data_origin": "SYNTHETIC",
+  "feature_columns_used": [
+    "product_family",
+    "spec_completeness",
+    "is_urgent_replacement",
+    "industry_at_t0",
+    "enquiry_channel_at_t0",
+    "region_at_t0",
+    "estimated_value_band_at_t0",
+    "account_age_days_at_t0",
+    "prior_purchase_count_at_t0",
+    "is_new_account_at_t0",
+    "pre_t0_account_enquiry_count",
+    "days_to_contract_due_at_t0",
+    "account_history_status"
+  ],
+  "feature_dictionary_hash": "sha256:36dcb7f630e034e296b268a9e50eb400",
+  "preprocessor_hash": "sha256:0d948bdb6e1dab3bfd67e6d93dbf40c4",
+  "numerical_tolerance": 1e-06,
+  "approval_status": "PENDING_GATE_G1_REVIEW",
+  "serving_mode_locked": "RULES_BASELINE"
+}

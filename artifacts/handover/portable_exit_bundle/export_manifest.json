@@ -1,0 +1,247 @@
+{
+  "exported_at": "2026-12-07T14:23:53+07:00",
+  "source_db": "D:\\UTH-Tai Lieu HKDN\\predictive-lead-prioritization\\data\\songnhat.db",
+  "format": "UTF-8 CSV + JSON (Neutral Portable Exit)",
+  "tables": {
+    "clean_enquiries": {
+      "file": "clean_enquiries.csv",
+      "row_count": 1212,
+      "columns": [
+        "enquiry_id",
+        "account_key",
+        "cohort",
+        "source",
+        "t0_time",
+        "extraction_time",
+        "product_family",
+        "project_ref_code",
+        "spec_completeness",
+        "is_urgent_replacement",
+        "contract_due_date",
+        "workflow_state",
+        "industry_at_t0",
+        "enquiry_channel_at_t0",
+        "region_at_t0",
+        "account_age_days_at_t0",
+        "prior_purchase_count_at_t0",
+        "estimated_value_band_at_t0",
+        "feature_event_time",
+        "feature_available_at"
+      ],
+      "sha256": "686d135187c8f5978158c8ae54346ac2762e2d9450fadf8f8350924670bc69e3"
+    },
+    "raw_outcomes": {
+      "file": "raw_outcomes.csv",
+      "row_count": 1250,
+      "columns": [
+        "enquiry_id",
+        "event_type",
+        "event_time",
+        "recorded_at",
+        "qualification_evidence",
+        "business_need_confirmed",
+        "product_fit_confirmed",
+        "agreed_next_step_confirmed",
+        "observer_coverage",
+        "observation_window_days",
+        "maturity_state",
+        "label",
+        "correction_status",
+        "cohort"
+      ],
+      "sha256": "b4c023b3a42f93e50aea8bd640d2221b2ab4be8315b97b317d6c5beea366d3ef"
+    },
+    "merge_audit_log": {
+      "file": "merge_audit_log.csv",
+      "row_count": 38,
+      "columns": [
+        "id",
+        "canonical_enquiry_id",
+        "merged_enquiry_id",
+        "surviving_enquiry_id",
+        "duplicate_enquiry_id",
+        "account_key",
+        "product_family",
+        "project_ref_code",
+        "canonical_channel",
+        "merged_channel",
+        "canonical_t0_time",
+        "merged_t0_time",
+        "merged_at",
+        "merge_reason"
+      ],
+      "sha256": "ae60322638385eb1b8ed80f7e6e0c046eab4d8b823294a9fbfb4e017e7aa57cc"
+    },
+    "blocked_accounts": {
+      "file": "blocked_accounts.csv",
+      "row_count": 3,
+      "columns": [
+        "id",
+        "enquiry_id",
+        "account_key",
+        "reason",
+        "blocked_at",
+        "created_by"
+      ],
+      "sha256": "87053a8c63fab43fc23148b825b17698f231910b634a77703fdcf5cde925a458"
+    },
+    "deletion_withdrawal_logs": {
+      "file": "deletion_withdrawal_logs.csv",
+      "row_count": 0,
+      "columns": [
+        "id",
+        "enquiry_id",
+        "account_key",
+        "reason",
+        "requested_by",
+        "requested_at",
+        "replayed_at"
+      ],
+      "sha256": "05151876066604ff39636a155443ab60cab15b333b952d7493e79a28e9f8770d"
+    },
+    "staff_review_logs": {
+      "file": "staff_review_logs.csv",
+      "row_count": 5,
+      "columns": [
+        "id",
+        "enquiry_id",
+        "decision_type",
+        "contact_permission_verified",
+        "contact_attempted",
+        "review_completed",
+        "next_step_note",
+        "reviewed_by",
+        "reviewed_at"
+      ],
+      "sha256": "d6ce99eeca1f30b96ed352ec56274d83903f565f0cb6b24108651457e10d1a5e"
+    },
+    "staff_override_logs": {
+      "file": "staff_override_logs.csv",
+      "row_count": 3,
+      "columns": [
+        "id",
+        "enquiry_id",
+        "override_reason_code",
+        "justification",
+        "overridden_by",
+        "overridden_at"
+      ],
+      "sha256": "e1d4c7dd509c13cf884d9bef6d72f915bb39e612083d231f0e4256bc298da341"
+    },
+    "shadow_score_logs": {
+      "file": "shadow_score_logs.csv",
+      "row_count": 945,
+      "columns": [
+        "id",
+        "enquiry_id",
+        "shadow_score",
+        "model_version",
+        "scoring_mode",
+        "serving_mode_locked",
+        "is_visible_to_staff",
+        "scored_at"
+      ],
+      "sha256": "165579e0b501c380fbdc33105779468089797b8d8c5258c4c372ed7b7fe61dc0"
+    },
+    "recovery_audit_logs": {
+      "file": "recovery_audit_logs.csv",
+      "row_count": 2,
+      "columns": [
+        "id",
+        "drill_id",
+        "backup_file",
+        "target_db",
+        "sha256_verified",
+        "replayed_blocks",
+        "replayed_deletions",
+        "rto_elapsed_seconds",
+        "rpo_hours_estimate",
+        "rto_passed",
+        "rpo_passed",
+        "api_locked_during_restore",
+        "triggered_by",
+        "executed_at",
+        "status",
+        "sec07_limitation_note"
+      ],
+      "sha256": "8c51797d38709628040e1b19199d3ac43521814423e545e16d69d99844e12de3"
+    }
+  },
+  "schema_file": "schema_ddl.json",
+  "schema_sql_file": "schema.sql",
+  "rules_and_model_file": "rules_and_model_manifest.json",
+  "files": [
+    {
+      "file": "clean_enquiries.csv",
+      "kind": "table_csv",
+      "row_count": 1212,
+      "sha256": "686d135187c8f5978158c8ae54346ac2762e2d9450fadf8f8350924670bc69e3"
+    },
+    {
+      "file": "raw_outcomes.csv",
+      "kind": "table_csv",
+      "row_count": 1250,
+      "sha256": "b4c023b3a42f93e50aea8bd640d2221b2ab4be8315b97b317d6c5beea366d3ef"
+    },
+    {
+      "file": "merge_audit_log.csv",
+      "kind": "table_csv",
+      "row_count": 38,
+      "sha256": "ae60322638385eb1b8ed80f7e6e0c046eab4d8b823294a9fbfb4e017e7aa57cc"
+    },
+    {
+      "file": "blocked_accounts.csv",
+      "kind": "table_csv",
+      "row_count": 3,
+      "sha256": "87053a8c63fab43fc23148b825b17698f231910b634a77703fdcf5cde925a458"
+    },
+    {
+      "file": "deletion_withdrawal_logs.csv",
+      "kind": "table_csv",
+      "row_count": 0,
+      "sha256": "05151876066604ff39636a155443ab60cab15b333b952d7493e79a28e9f8770d"
+    },
+    {
+      "file": "staff_review_logs.csv",
+      "kind": "table_csv",
+      "row_count": 5,
+      "sha256": "d6ce99eeca1f30b96ed352ec56274d83903f565f0cb6b24108651457e10d1a5e"
+    },
+    {
+      "file": "staff_override_logs.csv",
+      "kind": "table_csv",
+      "row_count": 3,
+      "sha256": "e1d4c7dd509c13cf884d9bef6d72f915bb39e612083d231f0e4256bc298da341"
+    },
+    {
+      "file": "shadow_score_logs.csv",
+      "kind": "table_csv",
+      "row_count": 945,
+      "sha256": "165579e0b501c380fbdc33105779468089797b8d8c5258c4c372ed7b7fe61dc0"
+    },
+    {
+      "file": "recovery_audit_logs.csv",
+      "kind": "table_csv",
+      "row_count": 2,
+      "sha256": "8c51797d38709628040e1b19199d3ac43521814423e545e16d69d99844e12de3"
+    },
+    {
+      "file": "schema_ddl.json",
+      "kind": "schema_json",
+      "row_count": 9,
+      "sha256": "529588b6b9a537f8bb80bbca13c91b96a078e4247d25d1372d5d27235e1d8c21"
+    },
+    {
+      "file": "schema.sql",
+      "kind": "schema_sql",
+      "row_count": 9,
+      "sha256": "d770d6a9a79e381a2512df44e46c2041b459e0725279480202d4d409ff1252d2"
+    },
+    {
+      "file": "rules_and_model_manifest.json",
+      "kind": "rules_and_model_manifest",
+      "row_count": 1,
+      "sha256": "aee955e848efcedfd2d03fd8678154fef1226de2ace1dca696a276a05b77228f"
+    }
+  ]
+}

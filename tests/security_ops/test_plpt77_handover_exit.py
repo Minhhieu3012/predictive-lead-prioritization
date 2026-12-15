@@ -1,8 +1,11 @@
 """Tests cho PLPT-77 (PLPT-91..94): Portable exit bundle, checksum SHA-256, neutral reader & kiểm tra S5-F08."""
 
+import csv
 from pathlib import Path
+import sqlite3
 
 from src.ops.portable_exit import export_portable_exit_bundle, verify_bundle_with_neutral_reader
+from src.security.incident_hold import commit_local_emergency_block
 from tests.control_fixtures.fixtures_data import create_clean_db, make_cf_row
 
 
@@ -46,3 +49,25 @@ def test_plpt94_handover_repo_hygiene_and_governance_links():
     assert "pilot_evidence_and_gate_g3_g4_dossier.md" in gov_readme
     assert "60_day_outcome_followup_plan.md" in gov_readme
     assert "vietnam_compliance_and_subprocessor_dossier.md" in gov_readme
+
+
+def test_exit_omits_acknowledged_account_blocks_and_linked_outcomes(tmp_path: Path):
+    db_path = tmp_path / "restricted.db"
+    create_clean_db(db_path, [
+        make_cf_row(enquiry_id="BLOCKED-01", account_key="ACCT-BLOCKED"),
+        make_cf_row(enquiry_id="VISIBLE-01", account_key="ACCT-VISIBLE"),
+    ])
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE raw_outcomes (enquiry_id TEXT, label TEXT)")
+        conn.executemany("INSERT INTO raw_outcomes VALUES (?, ?)", [
+            ("BLOCKED-01", "POSITIVE"), ("VISIBLE-01", "NEGATIVE"),
+        ])
+    commit_local_emergency_block(db_path, account_key="ACCT-BLOCKED", block_account=True)
+
+    out_dir = tmp_path / "bundle"
+    export_portable_exit_bundle(db_path, out_dir)
+
+    for table in ("clean_enquiries", "raw_outcomes"):
+        with (out_dir / f"{table}.csv").open(encoding="utf-8", newline="") as exported:
+            assert [row["enquiry_id"] for row in csv.DictReader(exported)] == ["VISIBLE-01"]
+    assert verify_bundle_with_neutral_reader(out_dir)["verified"]

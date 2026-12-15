@@ -6,17 +6,20 @@ from pathlib import Path
 import sqlite3
 
 from fastapi.testclient import TestClient
+import pytest
 
 from src.api.main import app
 from src.ops.backup_restore import (
     SEC07_LIMITATION_NOTE,
     create_sqlite_backup,
+    ensure_ops_recovery_tables,
     is_restore_in_progress,
     prune_expired_backups,
     restore_backup_with_restriction_replay,
     run_recovery_drill,
 )
 from src.security.auth import DEFAULT_SESSION_STORE
+from src.security.incident_hold import commit_local_emergency_block
 from tests.control_fixtures.fixtures_data import create_clean_db, make_cf_row
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -125,3 +128,96 @@ def test_plpt75_http_recovery_drill_endpoint_and_rbac(tmp_path: Path, monkeypatc
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         cnt = conn.execute("SELECT COUNT(*) FROM recovery_audit_logs WHERE drill_id = ?", (data["drill_id"],)).fetchone()[0]
         assert cnt == 1
+
+
+def test_restore_applies_acknowledged_block_from_after_backup(tmp_path: Path):
+    live_db = tmp_path / "live.db"
+    create_clean_db(live_db, [make_cf_row(enquiry_id="BLOCK-LATER", account_key="ACCOUNT")])
+    backup = create_sqlite_backup(live_db, tmp_path / "backups")
+
+    assert commit_local_emergency_block(live_db, enquiry_id="BLOCK-LATER")["blocked"]
+    live_db.unlink()
+    restore_backup_with_restriction_replay(backup["backup_file"], live_db, expected_sha256=backup["sha256"])
+
+    with contextlib.closing(sqlite3.connect(live_db)) as conn:
+        assert conn.execute("SELECT enquiry_id FROM blocked_accounts").fetchall() == [("BLOCK-LATER",)]
+
+
+def test_first_restore_preserves_legacy_restrictions_in_live_database(tmp_path: Path):
+    live_db = tmp_path / "live.db"
+    create_clean_db(
+        live_db,
+        [make_cf_row(enquiry_id="LEGACY-BLOCK"), make_cf_row(enquiry_id="LEGACY-DELETE")],
+    )
+    backup = create_sqlite_backup(live_db, tmp_path / "backups")
+    with contextlib.closing(sqlite3.connect(live_db)) as conn, conn:
+        ensure_ops_recovery_tables(conn)
+        conn.execute(
+            "INSERT INTO blocked_accounts (enquiry_id, blocked_at) VALUES ('LEGACY-BLOCK', '2026-08-01T11:00:00+07:00')"
+        )
+        conn.execute(
+            """
+            INSERT INTO deletion_withdrawal_logs (enquiry_id, reason, requested_at)
+            VALUES ('LEGACY-DELETE', 'legacy withdrawal', '2026-08-01T11:00:00+07:00')
+            """
+        )
+
+    restore_backup_with_restriction_replay(backup["backup_file"], live_db)
+    live_db.unlink()
+    restore_backup_with_restriction_replay(backup["backup_file"], live_db)
+
+    with contextlib.closing(sqlite3.connect(live_db)) as conn:
+        assert conn.execute("SELECT enquiry_id FROM blocked_accounts").fetchall() == [("LEGACY-BLOCK",)]
+        assert conn.execute("SELECT enquiry_id FROM clean_enquiries").fetchall() == [("LEGACY-BLOCK",)]
+
+
+def test_drill_measures_recovery_point_of_existing_backup(tmp_path: Path):
+    live_db = tmp_path / "live.db"
+    create_clean_db(live_db, [make_cf_row(enquiry_id="LEAD", account_key="ACCOUNT")])
+    backup_dir = tmp_path / "backups"
+    snapshot_time = datetime(2026, 8, 1, 10, tzinfo=VN_TZ)
+    backup = create_sqlite_backup(live_db, backup_dir, now=snapshot_time)
+    commit_local_emergency_block(live_db, enquiry_id="LEAD")
+
+    drill = run_recovery_drill(live_db, backup_dir, now=snapshot_time + timedelta(hours=25))
+
+    assert drill["backup_file"] == backup["backup_file"]
+    assert drill["rpo_hours_estimate"] == 25
+    assert drill["rpo_passed"] is False
+    with contextlib.closing(sqlite3.connect(drill["target_db"])) as conn:
+        assert conn.execute("SELECT enquiry_id FROM blocked_accounts").fetchall() == [("LEAD",)]
+
+
+def test_restore_keeps_deletions_from_prior_replay(tmp_path: Path):
+    live_db = tmp_path / "live.db"
+    create_clean_db(live_db, [make_cf_row(enquiry_id="DELETE-LATER", account_key="ACCOUNT")])
+    with contextlib.closing(sqlite3.connect(live_db)) as conn, conn:
+        conn.execute("CREATE TABLE raw_outcome_events (enquiry_id TEXT NOT NULL, event_type TEXT NOT NULL)")
+        conn.execute("INSERT INTO raw_outcome_events VALUES ('DELETE-LATER', 'QUALIFIED')")
+        conn.execute("INSERT INTO raw_outcome_events VALUES ('OTHER', 'QUALIFIED')")
+    backup = create_sqlite_backup(live_db, tmp_path / "backups")
+    restore_backup_with_restriction_replay(
+        backup["backup_file"], live_db, restriction_events=[{"action": "DELETE", "account_key": "ACCOUNT"}],
+    )
+    live_db.unlink()
+    restore_backup_with_restriction_replay(backup["backup_file"], live_db)
+
+    with contextlib.closing(sqlite3.connect(live_db)) as conn:
+        assert conn.execute("SELECT enquiry_id FROM clean_enquiries").fetchall() == []
+        assert conn.execute("SELECT account_key FROM deletion_withdrawal_logs").fetchall() == [("ACCOUNT",)]
+        assert conn.execute("SELECT enquiry_id FROM raw_outcome_events").fetchall() == [("OTHER",)]
+
+
+def test_restore_keeps_api_locked_until_replay_succeeds(tmp_path: Path):
+    live_db = tmp_path / "live.db"
+    create_clean_db(live_db, [make_cf_row(enquiry_id="KEEP", account_key="ACCOUNT")])
+    backup = create_sqlite_backup(live_db, tmp_path / "backups")
+
+    with pytest.raises(ValueError):
+        restore_backup_with_restriction_replay(
+            backup["backup_file"], live_db, restriction_events=[{"action": "DELETE"}],
+        )
+    assert is_restore_in_progress(live_db)
+
+    restore_backup_with_restriction_replay(backup["backup_file"], live_db)
+    assert not is_restore_in_progress(live_db)

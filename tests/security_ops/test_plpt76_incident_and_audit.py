@@ -254,6 +254,19 @@ def test_sec01_ops03_full_rbac_matrix_four_resources_and_large_cohort_pagination
     assert exit_data["neutral_reader_verification"]["verified"] is True
     assert "clean_enquiries" in exit_data["tables_exported"]
 
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("UPDATE clean_enquiries SET extraction_time = '2020-01-01T00:00:00+07:00'")
+    stale_exit_dir = tmp_path / "portable_exit_stale"
+    response = client.post(
+        "/api/v1/ops/portable-exit",
+        headers={"Authorization": f"Bearer {tokens['ADMINISTRATOR']}"},
+        json={"export_dir": str(stale_exit_dir)},
+    )
+    assert response.status_code == 503
+    assert not stale_exit_dir.exists()
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("UPDATE clean_enquiries SET extraction_time = ?", (datetime.now(VN_TZ).isoformat(),))
+
     # --- (c) Training dataset: /api/v1/training/dataset/metadata ---
     for denied in ("SALES_READER", "SUPERVISOR"):
         assert (

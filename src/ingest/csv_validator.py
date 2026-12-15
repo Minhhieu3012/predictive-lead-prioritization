@@ -1,4 +1,6 @@
 import contextlib
+import hashlib
+import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -22,13 +24,20 @@ VALID_OUTCOME_LABELS = {"POSITIVE", "NEGATIVE", "Unknown"}
 VALID_MATURITY_STATES = {"MATURE", "IMMATURE"}
 
 
+def _store_outcome_history(conn: sqlite3.Connection, rows: list[tuple]) -> None:
+    conn.executemany("""
+        INSERT OR IGNORE INTO raw_outcome_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, [(hashlib.sha256(json.dumps(row, ensure_ascii=False).encode("utf-8")).hexdigest(), *row)
+          for row in rows])
+
+
 def _safe_int(value: str) -> tuple[int | None, bool]:
     text = str(value or "").strip()
     if not text:
         return None, True
     try:
         return int(float(text)), True
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None, False
 
 
@@ -86,6 +95,15 @@ def init_db(conn: sqlite3.Connection) -> None:
     }
     if "project_ref_code" not in existing_enq_cols:
         conn.execute("ALTER TABLE raw_enquiries ADD COLUMN project_ref_code TEXT")
+    for column in ("quarantined_at", "current_urgency", "current_due_date"):
+        if column not in existing_enq_cols:
+            conn.execute(f"ALTER TABLE raw_enquiries ADD COLUMN {column} TEXT")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS source_import_watermarks (
+            source_key TEXT PRIMARY KEY,
+            extraction_time TEXT NOT NULL
+        )
+    """)
 
     conn.execute("""
         CREATE TABLE IF NOT EXISTS raw_outcomes (
@@ -105,6 +123,14 @@ def init_db(conn: sqlite3.Connection) -> None:
             cohort TEXT
         )
     """)
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='raw_outcome_events'").fetchone() is None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS raw_outcome_events AS
+            SELECT CAST('' AS TEXT) AS event_key, raw_outcomes.* FROM raw_outcomes WHERE 0
+        """)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_raw_outcome_event ON raw_outcome_events(event_key)")
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_raw_outcome_event_enquiry ON raw_outcome_events(enquiry_id)")
+        _store_outcome_history(conn, conn.execute("SELECT * FROM raw_outcomes").fetchall())
     conn.commit()
 
 
@@ -115,6 +141,22 @@ def validate_and_load() -> None:
     enq_df = pd.read_csv(ENQUIRIES_PATH, dtype=str).fillna("")
     out_df = pd.read_csv(OUTCOMES_PATH, dtype=str).fillna("")
 
+    manifest_path = ENQUIRIES_PATH.with_name("source_manifest.json")
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(manifest, dict):
+            raise ValueError("source_manifest.json phải là một đối tượng JSON.")
+        for dataset, row_count in (("enquiries", len(enq_df)), ("outcomes", len(out_df))):
+            entry = manifest.get(dataset)
+            if not isinstance(entry, dict) or entry.get("mode") not in ("complete", "incremental"):
+                raise ValueError(f"Manifest {dataset}.mode phải là complete hoặc incremental.")
+            count = entry.get("row_count")
+            if type(count) is not int or count != row_count:
+                raise ValueError(f"Manifest {dataset}.row_count không khớp số dòng CSV ({row_count}).")
+            if not parse_vn_iso(entry.get("extraction_time", "")):
+                raise ValueError(f"Manifest {dataset}.extraction_time không hợp lệ.")
+        # A complete batch still requires an explicit workflow withdrawal for removal.
+
     missing_enq = [c for c in REQUIRED_ENQ_COLS if c not in enq_df.columns]
     missing_out = [c for c in REQUIRED_OUT_COLS if c not in out_df.columns]
     if missing_enq or missing_out:
@@ -123,6 +165,7 @@ def validate_and_load() -> None:
     valid_enq_rows = []
     quarantine_rows = []
     bad_ids = set()
+    invalid_versions = []
 
     for _, row in enq_df.iterrows():
         r = row.to_dict()
@@ -159,6 +202,8 @@ def validate_and_load() -> None:
             quarantine_rows.append(r)
             if enq_id:
                 bad_ids.add(enq_id)
+                if ext_iso:
+                    invalid_versions.append((ext_iso, enq_id, ext_iso, ext_iso))
             continue
 
         # Chỉ nạp các cột an toàn, tự động bỏ qua 3 cột *_DO_NOT_USE để chống rò rỉ
@@ -174,7 +219,8 @@ def validate_and_load() -> None:
             str(r.get("spec_completeness", "")).strip(),
             str(r.get("is_urgent_replacement", "")).strip(),
             due_date_raw,
-            str(r.get("workflow_state", "")).strip(),
+            "restricted_contact" if str(r.get("contact_restricted", "")).strip().lower() in {"true", "yes", "1"}
+            else str(r.get("workflow_state", "")).strip() or None,
             str(r.get("industry_at_t0", "")).strip(),
             str(r.get("enquiry_channel_at_t0", "")).strip(),
             str(r.get("region_at_t0", "")).strip(),
@@ -183,6 +229,8 @@ def validate_and_load() -> None:
             str(r.get("estimated_value_band_at_t0", "")).strip(),
             parse_vn_iso(r.get("feature_event_time", "")) or "",
             parse_vn_iso(r.get("feature_available_at", "")) or "",
+            str(r["is_urgent_replacement"]).strip() if "is_urgent_replacement" in r else None,
+            due_date_raw if "contract_due_date" in r else None,
         ))
 
     # Kiểm tra & lọc các dòng outcome hợp lệ
@@ -196,6 +244,8 @@ def validate_and_load() -> None:
         event_type = str(r.get("event_type", "")).strip()
         event_time_raw = str(r.get("event_time", "")).strip()
         event_time_iso = parse_vn_iso(event_time_raw)
+        recorded_at_raw = str(r.get("recorded_at", "")).strip()
+        recorded_at_iso = parse_vn_iso(recorded_at_raw)
         label = str(r.get("label", "")).strip()
         maturity_state = str(r.get("maturity_state", "")).strip()
         cohort = str(r.get("cohort", "")).strip()
@@ -208,6 +258,8 @@ def validate_and_load() -> None:
             reasons.append("Thieu event_type")
         if not event_time_raw or event_time_iso is None:
             reasons.append("Thieu hoac sai dinh dang event_time")
+        if recorded_at_raw and recorded_at_iso is None:
+            reasons.append("Sai dinh dang recorded_at")
         if not label:
             reasons.append("Thieu label")
         elif label not in VALID_OUTCOME_LABELS:
@@ -233,7 +285,7 @@ def validate_and_load() -> None:
             enq_id,
             event_type,
             event_time_iso,
-            parse_vn_iso(r.get("recorded_at", "")) or str(r.get("recorded_at", "")).strip(),
+            recorded_at_iso or "",
             str(r.get("qualification_evidence", "")).strip(),
             str(r.get("business_need_confirmed", "")).strip(),
             str(r.get("product_fit_confirmed", "")).strip(),
@@ -251,6 +303,14 @@ def validate_and_load() -> None:
     with contextlib.closing(sqlite3.connect(DB_PATH)) as conn:
         with conn:
             init_db(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deletion_withdrawal_logs'").fetchone():
+                tombstones = conn.execute("SELECT enquiry_id, account_key FROM deletion_withdrawal_logs").fetchall()
+                erased_ids = {str(enquiry).strip().casefold() for enquiry, _ in tombstones if enquiry}
+                erased_accounts = {str(account).strip().casefold() for enquiry, account in tombstones if not enquiry and account}
+                erased_ids.update(row[0].casefold() for row in valid_enq_rows if row[1].casefold() in erased_accounts)
+                valid_enq_rows = [row for row in valid_enq_rows if row[0].casefold() not in erased_ids]
+                valid_out_rows = [row for row in valid_out_rows if row[0].casefold() not in erased_ids]
             conn.executemany(
                 """
                 INSERT INTO raw_enquiries (
@@ -259,32 +319,23 @@ def validate_and_load() -> None:
                     contract_due_date, workflow_state, industry_at_t0,
                     enquiry_channel_at_t0, region_at_t0, account_age_days_at_t0,
                     prior_purchase_count_at_t0, estimated_value_band_at_t0,
-                    feature_event_time, feature_available_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    feature_event_time, feature_available_at, current_urgency, current_due_date
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(enquiry_id) DO UPDATE SET
-                    account_key = excluded.account_key,
-                    cohort = excluded.cohort,
-                    source = excluded.source,
-                    t0_time = excluded.t0_time,
                     extraction_time = excluded.extraction_time,
-                    product_family = excluded.product_family,
-                    project_ref_code = excluded.project_ref_code,
-                    spec_completeness = excluded.spec_completeness,
-                    is_urgent_replacement = excluded.is_urgent_replacement,
-                    contract_due_date = excluded.contract_due_date,
-                    workflow_state = excluded.workflow_state,
-                    industry_at_t0 = excluded.industry_at_t0,
-                    enquiry_channel_at_t0 = excluded.enquiry_channel_at_t0,
-                    region_at_t0 = excluded.region_at_t0,
-                    account_age_days_at_t0 = excluded.account_age_days_at_t0,
-                    prior_purchase_count_at_t0 = excluded.prior_purchase_count_at_t0,
-                    estimated_value_band_at_t0 = excluded.estimated_value_band_at_t0,
-                    feature_event_time = excluded.feature_event_time,
-                    feature_available_at = excluded.feature_available_at
-                WHERE excluded.extraction_time >= raw_enquiries.extraction_time
+                    workflow_state = COALESCE(excluded.workflow_state, raw_enquiries.workflow_state),
+                    current_urgency = COALESCE(excluded.current_urgency, raw_enquiries.current_urgency),
+                    current_due_date = COALESCE(excluded.current_due_date, raw_enquiries.current_due_date),
+                    quarantined_at = NULL
+                WHERE (excluded.extraction_time > raw_enquiries.extraction_time OR (
+                    excluded.extraction_time = raw_enquiries.extraction_time
+                    AND excluded.workflow_state = 'restricted_contact'
+                ))
+                  AND (raw_enquiries.quarantined_at IS NULL OR excluded.extraction_time > raw_enquiries.quarantined_at)
                 """,
-                valid_enq_rows,
+                sorted(valid_enq_rows, key=lambda row: row[5]),
             )
+            _store_outcome_history(conn, valid_out_rows)
             conn.executemany(
                 """
                 INSERT INTO raw_outcomes (
@@ -314,16 +365,30 @@ def validate_and_load() -> None:
                 valid_out_rows,
             )
 
-            # SN-BUG-03: Nếu enquiry_id đang hoạt động bị lỗi schema ở lần nạp mới nhất -> tạm ẩn/xóa khỏi DB để không phục vụ sai
-            if bad_ids:
-                placeholders = ",".join("?" for _ in bad_ids)
-                bad_tuple = tuple(bad_ids)
-                conn.execute(f"DELETE FROM raw_enquiries WHERE enquiry_id IN ({placeholders})", bad_tuple)
-                has_clean = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='clean_enquiries'"
-                ).fetchone()
-                if has_clean:
-                    conn.execute(f"DELETE FROM clean_enquiries WHERE enquiry_id IN ({placeholders})", bad_tuple)
+            # A rejected current version pauses serving without deleting its frozen snapshot.
+            conn.executemany("""
+                UPDATE raw_enquiries SET quarantined_at = ?
+                WHERE enquiry_id = ? AND extraction_time <= ?
+                  AND (quarantined_at IS NULL OR quarantined_at < ?)
+            """, invalid_versions)
+            has_clean = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='clean_enquiries'"
+            ).fetchone()
+            if has_clean:
+                conn.execute("""
+                    DELETE FROM clean_enquiries WHERE enquiry_id IN (
+                        SELECT enquiry_id FROM raw_enquiries WHERE quarantined_at IS NOT NULL
+                    )
+                """)
+
+            conn.execute("""
+                INSERT INTO source_import_watermarks (source_key, extraction_time)
+                SELECT LOWER(TRIM(source)), MAX(extraction_time) FROM raw_enquiries
+                WHERE TRIM(COALESCE(source, '')) <> '' AND quarantined_at IS NULL
+                GROUP BY LOWER(TRIM(source))
+                ON CONFLICT(source_key) DO UPDATE SET extraction_time = excluded.extraction_time
+                WHERE excluded.extraction_time > source_import_watermarks.extraction_time
+            """)
 
             conn.commit()
 

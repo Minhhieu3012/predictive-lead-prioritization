@@ -3,8 +3,10 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import contextlib
+import json
 import sqlite3
 
+import pytest
 from fastapi.testclient import TestClient
 
 def _auth_headers(client: TestClient, role: str, user_id: str | None = None, *, expired: bool = False) -> dict[str, str]:
@@ -462,5 +464,141 @@ def test_reingest_broken_active_enquiry_hides_from_queue(tmp_path, monkeypatch):
     assert res["total"] == 0
     assert res["items"] == []
     assert res["quarantine_count"] == 1  # SN-REINGEST gộp trùng giữa quarantine_rows và quarantine_outcomes
+
+
+def test_stale_invalid_import_cannot_remove_current_enquiry(tmp_path, monkeypatch):
+    enq_csv, out_csv, q_enq, _, db_path = _configure_paths(tmp_path, monkeypatch)
+    row = {
+        "enquiry_id": "E-1", "account_key": "A-1", "product_family": "Motor_DongCo",
+        "t0_time": "2026-10-01T08:00:00+07:00", "extraction_time": "2026-10-03T08:00:00+07:00",
+        "workflow_state": "New",
+    }
+    pd.DataFrame(columns=csv_validator.REQUIRED_OUT_COLS).to_csv(out_csv, index=False)
+    _write_csv(enq_csv, [row])
+    csv_validator.validate_and_load()
+    deduplicator.deduplicate_enquiries(db_path)
+
+    _write_csv(enq_csv, [dict(row, product_family="bad", extraction_time="2026-10-02T08:00:00+07:00")])
+    csv_validator.validate_and_load()
+    assert list(pd.read_csv(q_enq)["enquiry_id"]) == ["E-1"]
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("SELECT extraction_time FROM raw_enquiries").fetchall() == [("2026-10-03T08:00:00+07:00",)]
+        assert conn.execute("SELECT enquiry_id FROM clean_enquiries").fetchall() == [("E-1",)]
+
+
+def test_later_import_updates_workflow_and_preserves_decision_snapshot(tmp_path, monkeypatch):
+    enq_csv, out_csv, _, _, db_path = _configure_paths(tmp_path, monkeypatch)
+    row = {
+        "enquiry_id": "E-1", "account_key": "A-1", "product_family": "Motor_DongCo",
+        "t0_time": "2026-10-01T08:00:00+07:00", "extraction_time": "2026-10-02T08:00:00+07:00",
+        "spec_completeness": "Full", "feature_available_at": "2026-10-01T07:00:00+07:00",
+        "workflow_state": "New",
+    }
+    pd.DataFrame(columns=csv_validator.REQUIRED_OUT_COLS).to_csv(out_csv, index=False)
+    _write_csv(enq_csv, [row])
+    csv_validator.validate_and_load()
+    _write_csv(enq_csv, [dict(row, t0_time="2026-10-03T08:00:00+07:00", spec_completeness="Minimal",
+                            feature_available_at="2026-10-03T07:00:00+07:00", workflow_state="Closed",
+                            extraction_time="2026-10-04T08:00:00+07:00")])
+    csv_validator.validate_and_load()
+    deduplicator.deduplicate_enquiries(db_path)
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("""SELECT t0_time, spec_completeness, feature_available_at,
+            workflow_state, extraction_time FROM clean_enquiries""").fetchall() == [(
+            "2026-10-01T08:00:00+07:00", "Full", "2026-10-01T07:00:00+07:00",
+            "Closed", "2026-10-04T08:00:00+07:00",
+        )]
+
+
+def test_duplicate_cannot_backfill_fields_available_after_canonical_t0(tmp_path, monkeypatch):
+    enq_csv, out_csv, _, _, db_path = _configure_paths(tmp_path, monkeypatch)
+    original = {
+        "enquiry_id": "E-1", "account_key": "A-1", "product_family": "Motor_DongCo",
+        "t0_time": "2026-10-01T08:00:00+07:00", "extraction_time": "2026-10-02T08:00:00+07:00",
+        "feature_event_time": "2026-10-01T07:00:00+07:00",
+        "feature_available_at": "2026-10-01T07:00:00+07:00", "project_ref_code": "P-1",
+    }
+    later = dict(original, enquiry_id="E-2", t0_time="2026-10-03T08:00:00+07:00",
+                 extraction_time="2026-10-04T08:00:00+07:00", industry_at_t0="Manufacturing",
+                 feature_event_time="2026-10-03T07:00:00+07:00", feature_available_at="2026-10-03T07:00:00+07:00")
+    pd.DataFrame(columns=csv_validator.REQUIRED_OUT_COLS).to_csv(out_csv, index=False)
+    _write_csv(enq_csv, [original, later])
+    csv_validator.validate_and_load()
+    deduplicator.deduplicate_enquiries(db_path)
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("SELECT enquiry_id, industry_at_t0 FROM clean_enquiries").fetchall() == [("E-1", "")]
+
+
+def test_outcome_import_preserves_late_events_once(tmp_path, monkeypatch):
+    enq_csv, out_csv, _, _, db_path = _configure_paths(tmp_path, monkeypatch)
+    _write_csv(enq_csv, [{
+        "enquiry_id": "E-1", "account_key": "A-1", "product_family": "Motor_DongCo",
+        "t0_time": "2026-10-01T08:00:00+07:00", "extraction_time": "2026-10-02T08:00:00+07:00",
+    }])
+    event = {"enquiry_id": "E-1", "cohort": "PILOT", "maturity_state": "MATURE"}
+    terminal = dict(event, event_type="Observation_Ended", event_time="2026-12-01T08:00:00+07:00", label="NEGATIVE")
+    earlier = dict(event, event_type="Review", event_time="2026-10-10T08:00:00+07:00", label="Unknown")
+    _write_csv(out_csv, [terminal])
+    csv_validator.validate_and_load()
+    _write_csv(out_csv, [earlier, terminal])
+    csv_validator.validate_and_load()
+    csv_validator.validate_and_load()
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("SELECT event_type FROM raw_outcomes").fetchall() == [("Observation_Ended",)]
+        assert conn.execute("SELECT event_type FROM raw_outcome_events ORDER BY event_time").fetchall() == [
+            ("Review",), ("Observation_Ended",),
+        ]
+
+
+def test_manifest_rejects_wrong_count_before_mutating_db(tmp_path, monkeypatch):
+    enq_csv, out_csv, _, _, db_path = _configure_paths(tmp_path, monkeypatch)
+    timestamp = "2026-10-02T08:00:00+07:00"
+    _write_csv(enq_csv, [{
+        "enquiry_id": "E-1", "account_key": "A-1", "product_family": "Motor_DongCo",
+        "t0_time": timestamp, "extraction_time": timestamp,
+    }])
+    pd.DataFrame(columns=csv_validator.REQUIRED_OUT_COLS).to_csv(out_csv, index=False)
+    manifest = {
+        "enquiries": {"mode": "complete", "row_count": 2, "extraction_time": timestamp},
+        "outcomes": {"mode": "incremental", "row_count": 0, "extraction_time": timestamp},
+    }
+    manifest_path = enq_csv.with_name("source_manifest.json")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="row_count"):
+        csv_validator.validate_and_load()
+    assert not db_path.exists()
+
+    manifest["enquiries"]["row_count"] = 1
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    csv_validator.validate_and_load()
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("SELECT enquiry_id FROM raw_enquiries").fetchall() == [("E-1",)]
+
+
+def test_source_restriction_and_current_urgency_stay_separate_from_t0(tmp_path, monkeypatch):
+    enq_csv, out_csv, _, _, db_path = _configure_paths(tmp_path, monkeypatch)
+    row = {
+        "enquiry_id": "E-1", "account_key": "A-1", "product_family": "Motor_DongCo", "source": "CRM",
+        "t0_time": "2026-10-01T08:00:00+07:00", "extraction_time": "2026-10-02T08:00:00+07:00",
+        "is_urgent_replacement": "Normal", "contract_due_date": "2026-12-01", "workflow_state": "New",
+    }
+    pd.DataFrame(columns=csv_validator.REQUIRED_OUT_COLS).to_csv(out_csv, index=False)
+    _write_csv(enq_csv, [row])
+    csv_validator.validate_and_load()
+    _write_csv(enq_csv, [dict(row, extraction_time="2026-10-03T08:00:00+07:00", contact_restricted="yes",
+                            is_urgent_replacement="Urgent", contract_due_date="2026-10-04")])
+    csv_validator.validate_and_load()
+    deduplicator.deduplicate_enquiries(db_path)
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute("""SELECT workflow_state, is_urgent_replacement, current_urgency,
+            contract_due_date, current_due_date FROM clean_enquiries""").fetchall() == [(
+            "restricted_contact", "Normal", "Urgent", "2026-12-01", "2026-10-04",
+        )]
+        assert conn.execute("SELECT source_key, extraction_time FROM source_import_watermarks").fetchall() == [
+            ("crm", "2026-10-03T08:00:00+07:00"),
+        ]
 
 

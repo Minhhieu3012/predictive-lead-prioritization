@@ -154,6 +154,8 @@ def deduplicate_dataframe_with_steward(
         )
 
     df = raw_df.copy()
+    if "current_urgency" not in df.columns:
+        df["current_urgency"] = None
     has_project_ref = "project_ref_code" in df.columns
     columns = list(df.columns)
 
@@ -260,16 +262,19 @@ def deduplicate_dataframe_with_steward(
                     canonical["extraction_time"] = latest_item.get("extraction_time")
                 if not _is_empty(latest_item.get("workflow_state")):
                     canonical["workflow_state"] = latest_item.get("workflow_state")
+                if "current_due_date" in columns:
+                    canonical["current_due_date"] = latest_item.get("current_due_date")
+
+                if any(str(item.get("workflow_state") or "").strip().casefold().replace(" ", "_")
+                       == "restricted_contact" for item in items):
+                    canonical["workflow_state"] = "restricted_contact"
 
                 for dup in items[1:]:
-                    for col in columns:
-                        if col in {"enquiry_id", "t0_time", "extraction_time", "workflow_state"}:
-                            continue
-                        if _is_empty(canonical.get(col)) and not _is_empty(dup.get(col)):
-                            canonical[col] = dup[col]
-
-                    if str(dup.get("is_urgent_replacement") or "").strip() == "Urgent":
-                        canonical["is_urgent_replacement"] = "Urgent"
+                    urgency = dup.get("current_urgency")
+                    if urgency is None or pd.isna(urgency):
+                        urgency = dup.get("is_urgent_replacement")
+                    if str(urgency or "").strip() == "Urgent":
+                        canonical["current_urgency"] = "Urgent"
 
                     canonical_channel = (
                         canonical.get("enquiry_channel_at_t0")
@@ -351,8 +356,9 @@ def init_dedup_tables(conn: sqlite3.Connection) -> None:
     existing_clean_cols = {
         row[1] for row in conn.execute("PRAGMA table_info(clean_enquiries)").fetchall()
     }
-    if "project_ref_code" not in existing_clean_cols:
-        conn.execute("ALTER TABLE clean_enquiries ADD COLUMN project_ref_code TEXT")
+    for column in ("project_ref_code", "current_urgency", "current_due_date"):
+        if column not in existing_clean_cols:
+            conn.execute(f"ALTER TABLE clean_enquiries ADD COLUMN {column} TEXT")
 
     existing = conn.execute(
         "SELECT type FROM sqlite_master WHERE name='merge_logs'"
@@ -412,7 +418,10 @@ def deduplicate_enquiries(db_path: str | Path | None = None) -> dict[str, Any]:
     with contextlib.closing(sqlite3.connect(target_db)) as conn:
         with conn:
             init_dedup_tables(conn)
-            raw_df = pd.read_sql_query("SELECT * FROM raw_enquiries", conn)
+            conn.execute("BEGIN IMMEDIATE")
+            raw_columns = {row[1] for row in conn.execute("PRAGMA table_info(raw_enquiries)")}
+            where = "WHERE quarantined_at IS NULL" if "quarantined_at" in raw_columns else ""
+            raw_df = pd.read_sql_query(f"SELECT * FROM raw_enquiries {where}", conn)
             clean_df, merge_logs_df, steward_df = deduplicate_dataframe_with_steward(raw_df)
 
             table_cols = [
@@ -423,18 +432,18 @@ def deduplicate_enquiries(db_path: str | Path | None = None) -> dict[str, Any]:
                     clean_df[col] = None
             clean_insert_df = clean_df[table_cols]
 
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM clean_enquiries")
-            if not clean_insert_df.empty:
-                clean_insert_df.to_sql("clean_enquiries", conn, if_exists="append", index=False)
-
-            conn.execute("DELETE FROM merge_audit_log")
-            if not merge_logs_df.empty:
-                merge_logs_df.to_sql("merge_audit_log", conn, if_exists="append", index=False)
-
-            conn.execute("DELETE FROM steward_review_queue")
-            if not steward_df.empty:
-                steward_df.to_sql("steward_review_queue", conn, if_exists="append", index=False)
+            for table, frame in (
+                ("clean_enquiries", clean_insert_df),
+                ("merge_audit_log", merge_logs_df),
+                ("steward_review_queue", steward_df),
+            ):
+                conn.execute(f"DELETE FROM {table}")
+                if not frame.empty:
+                    columns = ", ".join(frame.columns)
+                    placeholders = ", ".join("?" for _ in frame.columns)
+                    rows = frame.astype(object).where(frame.notna(), None)
+                    conn.executemany(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})",
+                                     rows.itertuples(index=False, name=None))
             conn.commit()
 
             clean_count = int(len(clean_df))

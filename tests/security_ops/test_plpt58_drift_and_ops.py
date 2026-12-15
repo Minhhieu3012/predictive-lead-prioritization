@@ -115,7 +115,8 @@ def test_sprint5_ops_backup_restore_replay_and_portable_exit(tmp_path: Path):
     assert Path(exit_bundle["manifest_file"]).exists()
     assert "clean_enquiries" in exit_bundle["tables"]
     assert "blocked_accounts" in exit_bundle["tables"]
-    assert exit_bundle["tables"]["clean_enquiries"]["row_count"] == 1
+    assert exit_bundle["tables"]["clean_enquiries"]["row_count"] == 0
+    assert exit_bundle["tables"]["blocked_accounts"]["row_count"] == 0
 
 
 

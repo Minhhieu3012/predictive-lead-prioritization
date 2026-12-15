@@ -596,6 +596,10 @@ def dev_simulate_stale_data(
             updated = int(
                 conn.execute("UPDATE clean_enquiries SET extraction_time = ?", (stale_ts,)).rowcount
             )
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_import_watermarks'"
+            ).fetchone():
+                conn.execute("UPDATE source_import_watermarks SET extraction_time = ?", (stale_ts,))
             conn.commit()
     record_security_audit_log(
         db_path,

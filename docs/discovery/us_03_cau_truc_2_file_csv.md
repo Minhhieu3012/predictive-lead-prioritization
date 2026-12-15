@@ -61,7 +61,22 @@ File ghi nhận kết quả thẩm định cơ hội trong cửa sổ quan sát 
 
 ---
 
-## 3. Quy tắc kiểm tra lỗi (Quarantine)
+## 3. Manifest nhập dữ liệu và cập nhật đã lưu
+
+Có thể đặt `source_manifest.json` cùng thư mục với hai CSV. Khi có tệp này, trình nhập kiểm tra hai bộ dữ liệu và từ chối cả lượt nếu kiểu nhập, số dòng hoặc thời điểm trích xuất sai.
+
+```json
+{
+  "enquiries": {"mode": "complete", "row_count": 120, "extraction_time": "2026-12-15T08:00:00+07:00"},
+  "outcomes": {"mode": "incremental", "row_count": 16, "extraction_time": "2026-12-15T08:00:00+07:00"}
+}
+```
+
+`complete` và `incremental` đều yêu cầu trạng thái rút hồ sơ tường minh. Việc thiếu một mã trong tệp không xóa hồ sơ. Dùng cột tùy chọn `contact_restricted` với giá trị `true`, `yes` hoặc `1` để ghi hạn chế liên hệ từ nguồn.
+
+Giá trị được chấp nhận lần đầu tạo snapshot tại `t0`. Các lần trích xuất mới hơn cập nhật trạng thái công việc, thời hạn và độ khẩn hiện hành. Nếu lượt mới nhất có dòng lỗi, hệ thống giữ snapshot và tạm ẩn hồ sơ cho đến khi có phiên bản hợp lệ mới hơn. Lịch sử sự kiện kết quả được lưu riêng với bản kết quả hiện hành.
+
+## 4. Quy tắc kiểm tra lỗi (Quarantine)
 
 - Các dòng thiếu `t0_time` hoặc sai định dạng ISO-8601 (ví dụ `ERR-0001` đến `ERR-0010`) sẽ không được nạp vào `raw_enquiries` mà được tách riêng ra `data/quarantine/quarantine_rows.csv` kèm cột `quarantine_reason`.
 

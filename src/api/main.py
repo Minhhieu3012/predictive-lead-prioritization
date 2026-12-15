@@ -62,16 +62,19 @@ from src.ops.backup_restore import (
     run_recovery_drill,
 )
 from src.ops.portable_exit import (
+    ExportHoldError,
     export_portable_exit_bundle,
     verify_bundle_with_neutral_reader,
 )
 from src.security.incident_hold import (
     activate_emergency_hold,
+    commit_local_emergency_block,
     get_active_incident_hold,
     record_purchaser_notification,
     release_emergency_hold,
     run_4h_incident_drill,
 )
+from src.security.contact_restrictions import get_current_contact_restrictions, remove_contact_restricted
 from src.security.rbac import (
     VALID_ROLES,
     AuthContext,
@@ -340,50 +343,14 @@ def block_lead_or_account(
     if not db_path.exists():
         raise HTTPException(status_code=503, detail=f"Database not found: {db_path}")
 
-    now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
-
     try:
-        with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-            with conn:
-                ensure_operational_tables(conn)
-                if target_enq is not None:
-                    existing = conn.execute(
-                        """
-                        SELECT enquiry_id, account_key, reason, blocked_at
-                        FROM blocked_accounts
-                        WHERE enquiry_id = ?
-                        LIMIT 1
-                        """,
-                        (target_enq,),
-                    ).fetchone()
-                else:
-                    existing = conn.execute(
-                        """
-                        SELECT enquiry_id, account_key, reason, blocked_at
-                        FROM blocked_accounts
-                        WHERE COALESCE(enquiry_id, '') = '' AND account_key = ?
-                        LIMIT 1
-                        """,
-                        (target_acct,),
-                    ).fetchone()
-
-                if existing is None:
-                    conn.execute(
-                        """
-                        INSERT INTO blocked_accounts (enquiry_id, account_key, reason, blocked_at, created_by)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                        (target_enq, target_acct, reason, now_iso, created_by),
-                    )
-                    conn.commit()
-                    blocked_at = now_iso
-                    enquiry_id = target_enq or ""
-                    account_key = target_acct or ""
-                else:
-                    enquiry_id = existing[0] or ""
-                    account_key = existing[1] or ""
-                    reason = existing[2] or reason
-                    blocked_at = existing[3] or now_iso
+        result = commit_local_emergency_block(
+            db_path, enquiry_id=target_enq, account_key=target_acct,
+            block_account=target_acct is not None, reason=reason, created_by=created_by,
+        )
+        enquiry_id = result["enquiry_id"]
+        account_key = result["account_key"]
+        reason = result["reason"]
 
         record_security_audit_log(
             db_path,
@@ -395,12 +362,7 @@ def block_lead_or_account(
             detail=f"enquiry_id={enquiry_id or '-'} account_key={account_key or '-'} reason={reason}",
         )
         return {
-            "blocked": True,
-            "status": "blocked",
-            "enquiry_id": enquiry_id,
-            "account_key": account_key,
-            "reason": reason,
-            "blocked_at": blocked_at,
+            **result,
             "limitation_notice": (
                 "Lưu ý giới hạn (USR 07 / OPS 05): Thay đổi quyền liên hệ trên CRM nguồn chưa được hệ thống biết "
                 "trước khi nạp CSV hằng ngày hoặc có thông báo cục bộ; dữ liệu đang mở trên màn hình (active view) "
@@ -443,16 +405,6 @@ def get_queue(
         )
         queue = build_queue(scoped_enquiries, now=now_vn, exclude_closed=True)
 
-        active_queue = []
-        for entry in queue:
-            enq_id = str(entry.get("enquiry_id") or "").strip()
-            acct_key = str(entry.get("account_key") or "").strip()
-            if (enq_id and enq_id in blocked_enquiries) or (
-                acct_key and acct_key in blocked_accounts
-            ):
-                continue
-            active_queue.append(entry)
-
         db_path = get_db_path()
         active_hold = get_active_incident_hold(db_path)
         route_decision = resolve_workspace_serving_route(
@@ -477,6 +429,11 @@ def get_queue(
             warning = None
 
         can_read_explanations = (_auth is None) or has_permission(_auth.role, "explanations:read")
+        quarantine_count = count_quarantine_rows()
+        latest_enquiries, latest_accounts = get_current_contact_restrictions(db_path)
+        active_queue = remove_contact_restricted(
+            queue, (blocked_enquiries | latest_enquiries, blocked_accounts | latest_accounts),
+        )
         items: list[dict[str, Any]] = []
         if not is_stale:
             for idx, entry in enumerate(active_queue[:limit], start=1):
@@ -498,6 +455,7 @@ def get_queue(
                     }
                 )
 
+        _assert_not_restoring()
         return {
             "status": status,
             "locked": is_stale,
@@ -508,7 +466,7 @@ def get_queue(
             "model_version": route_decision.model_version,
             "scoring_mode": route_decision.active_mode,
             "explanations_redacted_for_role": not can_read_explanations,
-            "quarantine_count": count_quarantine_rows(),
+            "quarantine_count": quarantine_count,
             "total": len(active_queue) if not is_stale else 0,
             "items": items,
             "data": items,
@@ -534,7 +492,7 @@ def get_workspace_queue(
     """PLPT-24: Endpoint Workspace mới hỗ trợ phân bổ K slot, overflow ngoài Top-K, 10% exploration, overdue 2BD & tìm kiếm tiếng Việt."""
     try:
         _assert_not_restoring()
-        return build_workspace_queue_payload(
+        result = build_workspace_queue_payload(
             view=view,
             page=page,
             limit=limit,
@@ -544,6 +502,8 @@ def get_workspace_queue(
             auth_team_id=_auth.team_id if _auth else None,
             auth_assigned_accounts=_auth.assigned_accounts if _auth else (),
         )
+        _assert_not_restoring()
+        return result
     except FileNotFoundError as error:
         raise HTTPException(status_code=503, detail=str(error))
     except sqlite3.Error as error:
@@ -1458,7 +1418,10 @@ def post_ops_portable_exit_export(
     )
     actor = auth.user_id if auth else "ADMINISTRATOR"
 
-    manifest = export_portable_exit_bundle(db_path, export_dir)
+    try:
+        manifest = export_portable_exit_bundle(db_path, export_dir, require_fresh_source=True)
+    except ExportHoldError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     verification = verify_bundle_with_neutral_reader(export_dir)
     record_security_audit_log(
         db_path,

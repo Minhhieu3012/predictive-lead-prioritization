@@ -2,7 +2,7 @@
 
 import contextlib
 import csv
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 import json
 import logging
 import math
@@ -21,6 +21,14 @@ from src.models.serving_router import (
     resolve_serving_route,
 )
 from src.security.auth import filter_records_by_auth_scope
+from src.security.contact_restrictions import (
+    STALE_HOLD_HOURS,
+    VN_TZ,
+    get_current_contact_restrictions,
+    read_contact_restrictions,
+    read_source_freshness,
+    remove_contact_restricted,
+)
 from src.security.incident_hold import get_active_incident_hold
 from src.security.rbac import has_permission
 from src.rules.rules_engine import (
@@ -33,8 +41,6 @@ from src.rules.rules_engine import (
 
 logger = logging.getLogger(__name__)
 
-VN_TZ = timezone(timedelta(hours=7))
-STALE_HOLD_HOURS = 24.0
 STALE_STATUS = "HOLD_STALE_DATA"
 CANONICAL_PRODUCT_FAMILIES = ("Motor_DongCo", "Drive_BienTan", "Transmission_HopSo")
 
@@ -329,20 +335,13 @@ def load_enquiries_and_meta(
                 f"WHERE COALESCE(LOWER(TRIM(workflow_state)), '') NOT IN ('closed', 'withdrawn')"
             )
             enquiries = [dict(row) for row in cursor.fetchall()]
+            for row in enquiries:
+                if row.get("current_urgency") is not None:
+                    row["is_urgent_replacement"] = row["current_urgency"]
+                if row.get("current_due_date") is not None:
+                    row["contract_due_date"] = row["current_due_date"]
 
-            blocked_enquiries: set[str] = set()
-            blocked_accounts: set[str] = set()
-            if cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='blocked_accounts'"
-            ).fetchone():
-                for row in cursor.execute("SELECT * FROM blocked_accounts").fetchall():
-                    row_dict = dict(row)
-                    enq_val = str(row_dict.get("enquiry_id") or "").strip()
-                    acct_val = str(row_dict.get("account_key") or "").strip()
-                    if enq_val:
-                        blocked_enquiries.add(enq_val)
-                    elif acct_val:
-                        blocked_accounts.add(acct_val)
+            blocked_enquiries, blocked_accounts = read_contact_restrictions(conn)
 
             reviewed_enquiries: set[str] = set()
             if cursor.execute(
@@ -370,25 +369,7 @@ def load_enquiries_and_meta(
                     ).fetchone()[0]
                 )
 
-            has_unverified_extraction = False
-            latest_ext = None
-            for row in enquiries:
-                ext_dt = _parse_datetime(row.get("extraction_time"))
-                if ext_dt is None:
-                    has_unverified_extraction = True
-                    break
-                if ext_dt.tzinfo is None:
-                    ext_dt = ext_dt.replace(tzinfo=VN_TZ)
-                if latest_ext is None or ext_dt > latest_ext:
-                    latest_ext = ext_dt
-
-            if not enquiries or has_unverified_extraction or latest_ext is None:
-                age_hours: float | None = None
-                source_cutoff: str | None = None
-            else:
-                now_vn = now or datetime.now(VN_TZ)
-                age_hours = max(0.0, round((now_vn - latest_ext).total_seconds() / 3600.0, 2))
-                source_cutoff = latest_ext.astimezone(VN_TZ).replace(microsecond=0).isoformat()
+            age_hours, source_cutoff = read_source_freshness(conn, enquiries, now)
 
             if include_cutoff:
                 return (
@@ -839,6 +820,7 @@ def build_workspace_queue_payload(
             team_id=auth_team_id,
             assigned_accounts=auth_assigned_accounts,
         )
+        q_records = remove_contact_restricted(q_records, get_current_contact_restrictions(db_file))
         scoped_q_count = len(q_records)
         if query_text:
             needle = strip_vietnamese_diacritics(query_text)
@@ -890,16 +872,10 @@ def build_workspace_queue_payload(
     )
 
     # Lọc hồ sơ bị chặn khẩn cấp
-    enq_by_id: dict[str, dict[str, Any]] = {}
-    unblocked_enquiries: list[dict[str, Any]] = []
-    for row in enquiries:
-        enq_id = str(row.get("enquiry_id") or "").strip()
-        acct_key = str(row.get("account_key") or "").strip()
-        if (enq_id and enq_id in blocked_enquiries) or (acct_key and acct_key in blocked_accounts):
-            continue
-        unblocked_enquiries.append(row)
-        if enq_id:
-            enq_by_id[enq_id] = row
+    unblocked_enquiries = remove_contact_restricted(enquiries, (blocked_enquiries, blocked_accounts))
+    enq_by_id = {
+        str(row["enquiry_id"]).strip(): row for row in unblocked_enquiries if row.get("enquiry_id")
+    }
 
     try:
         db_mtime_ns = int(db_file.stat().st_mtime_ns)
@@ -1010,6 +986,9 @@ def build_workspace_queue_payload(
         ]
         if query_text:
             unscored_items = _filter_by_vn_query(unscored_items, query_text)
+        current_restrictions = get_current_contact_restrictions(db_file)
+        unscored_items = remove_contact_restricted(unscored_items, current_restrictions)
+        unscored_count = len(remove_contact_restricted(unscored_entries, current_restrictions))
         start = (page - 1) * limit
         unsc_total = len(unscored_items)
         unsc_total_pages, unsc_pagination = _build_pagination(page, limit, unsc_total)
@@ -1079,6 +1058,9 @@ def build_workspace_queue_payload(
     if query_text:
         formatted_items = _filter_by_vn_query(formatted_items, query_text)
 
+    current_restrictions = get_current_contact_restrictions(db_file)
+    formatted_items = remove_contact_restricted(formatted_items, current_restrictions)
+    unscored_count = len(remove_contact_restricted(unscored_entries, current_restrictions))
     start = (page - 1) * limit
     paged_items = [] if is_stale else formatted_items[start : start + limit]
     active_total = len(formatted_items) if not is_stale else 0

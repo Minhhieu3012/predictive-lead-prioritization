@@ -8,6 +8,13 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from src.security.restriction_journal import (
+    normalize_restriction,
+    remember_restriction,
+    restriction_journal,
+    restore_lock_path,
+)
+
 VN_TZ = timezone(timedelta(hours=7))
 HOLD_STALE_DATA = "HOLD_STALE_DATA"
 INCIDENT_NOTIFY_SLA_HOURS = 4.0
@@ -64,6 +71,11 @@ def ensure_incident_tables(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    block_columns = {row[1] for row in conn.execute("PRAGMA table_info(blocked_accounts)")}
+    if "reason" not in block_columns:
+        conn.execute("ALTER TABLE blocked_accounts ADD COLUMN reason TEXT")
+    if "created_by" not in block_columns:
+        conn.execute("ALTER TABLE blocked_accounts ADD COLUMN created_by TEXT DEFAULT 'PO_OPERATOR'")
 
 
 def activate_emergency_hold(
@@ -287,8 +299,11 @@ def commit_local_emergency_block(
         target_acct = acct
 
     now_iso = _now_vn(now).isoformat()
-    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
-        with conn:
+    with restriction_journal(db_path) as journal:
+        if restore_lock_path(db_path).exists():
+            raise sqlite3.OperationalError("Cơ sở dữ liệu đang khóa để khôi phục.")
+        with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             ensure_incident_tables(conn)
             if target_enq is not None:
                 existing = conn.execute(
@@ -309,16 +324,8 @@ def commit_local_emergency_block(
                     """,
                     (target_enq, target_acct, reason, now_iso, created_by),
                 )
-                conn.commit()
-                return {
-                    "blocked": True,
-                    "status": "blocked",
-                    "enquiry_id": target_enq or "",
-                    "account_key": target_acct or "",
-                    "reason": reason,
-                    "blocked_at": now_iso,
-                }
-            return {
+                existing = (target_enq, target_acct, reason, now_iso)
+            result = {
                 "blocked": True,
                 "status": "blocked",
                 "enquiry_id": existing[0] or "",
@@ -326,6 +333,8 @@ def commit_local_emergency_block(
                 "reason": existing[2] or reason,
                 "blocked_at": existing[3] or now_iso,
             }
+            remember_restriction(journal, normalize_restriction({**result, "created_by": created_by}, now_iso))
+    return result
 
 
 def run_4h_incident_drill(

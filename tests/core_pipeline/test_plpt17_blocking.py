@@ -6,6 +6,7 @@ import contextlib
 import sqlite3
 
 from fastapi.testclient import TestClient
+import pytest
 
 def _auth_headers(client: TestClient, role: str, user_id: str | None = None, *, expired: bool = False) -> dict[str, str]:
     from src.security.auth import DEFAULT_SESSION_STORE
@@ -157,6 +158,67 @@ def test_stale_data_locks_queue_after_24_hours(tmp_path, monkeypatch):
     assert data["total"] == 0
     assert data["items"] == []
     assert data["data"] == []
+
+
+@pytest.mark.parametrize("url", ["/api/queue?limit=1", "/api/v1/workspace/queue?limit=1"])
+def test_acknowledged_contact_block_is_rechecked_before_paginating(tmp_path, monkeypatch, url):
+    from src.api import main
+    from src.security.incident_hold import commit_local_emergency_block
+    from src.services import queue_service
+
+    db_path = tmp_path / "in_progress_queue.db"
+    _create_test_db(db_path, datetime.now(VN_TZ).isoformat())
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    module = queue_service if "workspace" in url else main
+    rank_queue = module.build_queue
+
+    def rank_after_block(*args, **kwargs):
+        ranked = rank_queue(*args, **kwargs)
+        commit_local_emergency_block(db_path, enquiry_id="SN-0001", reason="New contact restriction")
+        return ranked
+
+    monkeypatch.setattr(module, "build_queue", rank_after_block)
+    client = TestClient(app)
+    response = client.get(url, headers=_auth_headers(client, "SALES_READER"))
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["total"] == 2
+    assert [item["enquiry_id"] for item in result["items"]] == ["SN-0002"]
+
+
+@pytest.mark.parametrize("has_partial_ledger", [False, True])
+def test_fresh_import_from_one_source_does_not_clear_stale_hold_for_another(tmp_path, monkeypatch, has_partial_ledger):
+    db_path = tmp_path / "source_age.db"
+    now = datetime.now(VN_TZ)
+    _create_test_db(db_path, (now - timedelta(hours=1)).isoformat())
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE clean_enquiries SET extraction_time = ? WHERE enquiry_id = 'SN-0002'",
+            ((now - timedelta(hours=30)).isoformat(),),
+        )
+        if has_partial_ledger:
+            conn.execute("CREATE TABLE source_import_watermarks (source_key TEXT PRIMARY KEY, extraction_time TEXT)")
+            conn.execute("INSERT INTO source_import_watermarks VALUES ('Website', ?)", (now.isoformat(),))
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    client = TestClient(app)
+    result = client.get("/api/v1/workspace/queue", headers=_auth_headers(client, "SALES_READER")).json()
+
+    assert result["status"] == "HOLD_STALE_DATA"
+    assert result["items"] == []
+
+
+def test_imported_restricted_contact_state_is_excluded_from_display(tmp_path, monkeypatch):
+    db_path = tmp_path / "imported_restriction.db"
+    _create_test_db(db_path, datetime.now(VN_TZ).isoformat())
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("UPDATE clean_enquiries SET workflow_state = 'restricted_contact' WHERE enquiry_id = 'SN-0001'")
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    client = TestClient(app)
+    result = client.get("/api/v1/workspace/queue", headers=_auth_headers(client, "SALES_READER")).json()
+
+    assert result["total"] == 2
+    assert {item["enquiry_id"] for item in result["items"]} == {"SN-0002", "SN-0003"}
 
 
 def test_fresh_data_preserves_total_and_backward_compatible_keys(tmp_path, monkeypatch):

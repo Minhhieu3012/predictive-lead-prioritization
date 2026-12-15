@@ -8,7 +8,15 @@ from pathlib import Path
 import sqlite3
 import time
 from typing import Any
+from uuid import uuid4
 
+from src.security.restriction_journal import (
+    journal_restrictions,
+    normalize_restriction,
+    remember_restriction,
+    restriction_journal,
+    restore_lock_path,
+)
 from src.security.incident_hold import ensure_incident_tables
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -97,15 +105,10 @@ def ensure_ops_recovery_tables(conn: sqlite3.Connection) -> None:
     )
 
 
-def _restore_lock_file(target_db_path: str | Path) -> Path:
-    p = Path(target_db_path)
-    return Path(f"{p}.restore.lock")
-
-
 def is_restore_in_progress(db_path: str | Path) -> bool:
     """Kiểm tra xem DB có đang bị khóa phục hồi/replay hay không."""
     p = Path(db_path)
-    if _restore_lock_file(p).exists():
+    if restore_lock_path(p).exists():
         return True
     if not p.exists():
         return False
@@ -121,7 +124,7 @@ def is_restore_in_progress(db_path: str | Path) -> bool:
             ).fetchone()
             return bool(row and int(row[0]) == 1)
     except sqlite3.Error:
-        return False
+        return True
 
 
 def prune_expired_backups(
@@ -205,6 +208,7 @@ def create_sqlite_backup(
 
     meta = {
         "backup_file": str(backup_file),
+        "source_db": str(src_path.resolve()),
         "sha256": checksum,
         "created_at": ts.isoformat(),
         "expires_at": expires_at,
@@ -223,6 +227,114 @@ def create_sqlite_backup(
     return meta
 
 
+def _database_restrictions(db_path: Path, now_iso: str) -> list[dict[str, str]]:
+    if not db_path.exists():
+        return []
+    events = []
+    try:
+        with contextlib.closing(sqlite3.connect(db_path, timeout=30.0)) as conn:
+            for table, action, actor, timestamp in (
+                ("blocked_accounts", "BLOCK", "created_by", "blocked_at"),
+                ("deletion_withdrawal_logs", "DELETE", "requested_by", "requested_at"),
+            ):
+                columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+                if not columns:
+                    continue
+                fields = [
+                    column if column in columns else "NULL"
+                    for column in ("enquiry_id", "account_key", "reason", actor, timestamp)
+                ]
+                for enquiry_id, account_key, reason, created_by, requested_at in conn.execute(
+                    f"SELECT {', '.join(fields)} FROM {table}"
+                ):
+                    if enquiry_id or account_key:
+                        events.append(normalize_restriction({
+                            "action": action,
+                            "enquiry_id": enquiry_id,
+                            "account_key": account_key,
+                            "reason": reason,
+                            "created_by": created_by,
+                            "requested_at": requested_at,
+                        }, now_iso))
+    except sqlite3.DatabaseError as error:
+        # A damaged source may still be restored from a valid backup and sidecar.
+        code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+        if code not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+            raise
+    return events
+
+
+def _apply_restrictions(
+    conn: sqlite3.Connection,
+    events: list[dict[str, str]],
+    now_iso: str,
+) -> tuple[int, int]:
+    replayed_blocks = 0
+    replayed_deletions = 0
+    available_tables = {
+        row[0] for row in conn.execute(
+            """
+            SELECT name FROM sqlite_master
+            WHERE type='table' AND name IN ('raw_enquiries', 'clean_enquiries', 'raw_outcomes', 'raw_outcome_events')
+            """
+        )
+    }
+    enquiry_tables = sorted(available_tables & {"raw_enquiries", "clean_enquiries"})
+    outcome_tables = sorted(available_tables & {"raw_outcomes", "raw_outcome_events"})
+    for event in events:
+        enq_id = event["enquiry_id"] or None
+        acct_key = event["account_key"] or None
+        keys = (enq_id or "", acct_key or "")
+        reason = event["reason"]
+        actor = event["created_by"]
+        requested_at = event["requested_at"]
+        if event["action"] == "BLOCK":
+            replayed_blocks += conn.execute(
+                """
+                INSERT INTO blocked_accounts (enquiry_id, account_key, reason, blocked_at, created_by)
+                SELECT ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM blocked_accounts
+                    WHERE COALESCE(enquiry_id, '') = ? AND COALESCE(account_key, '') = ?
+                )
+                """,
+                (enq_id, acct_key, reason, requested_at, actor, *keys),
+            ).rowcount
+            continue
+
+        previous = conn.execute(
+            """
+            SELECT id FROM deletion_withdrawal_logs
+            WHERE COALESCE(enquiry_id, '') = ? AND COALESCE(account_key, '') = ?
+            """,
+            keys,
+        ).fetchone()
+        if previous:
+            conn.execute("UPDATE deletion_withdrawal_logs SET replayed_at = ? WHERE id = ?", (now_iso, previous[0]))
+        else:
+            conn.execute(
+                """
+                INSERT INTO deletion_withdrawal_logs (enquiry_id, account_key, reason, requested_by, requested_at, replayed_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (enq_id, acct_key, reason, actor, requested_at, now_iso),
+            )
+
+        column, value = ("enquiry_id", enq_id) if enq_id else ("account_key", acct_key)
+        for table in outcome_tables:
+            if enq_id:
+                conn.execute(f"DELETE FROM {table} WHERE enquiry_id = ?", (enq_id,))
+            else:
+                for enquiry_table in enquiry_tables:
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE enquiry_id IN (SELECT enquiry_id FROM {enquiry_table} WHERE account_key = ?)",
+                        (acct_key,),
+                    )
+        for table in enquiry_tables:
+            replayed_deletions += conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (value,)).rowcount
+    return replayed_blocks, replayed_deletions
+
+
 def restore_backup_with_restriction_replay(
     backup_path: str | Path,
     target_db_path: str | Path,
@@ -230,140 +342,48 @@ def restore_backup_with_restriction_replay(
     restriction_events: list[dict[str, Any]] | None = None,
     expected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """
-    OPS-07 & Annex C: Khóa API trong lúc phục hồi, khôi phục bản sao lưu vào `target_db_path`
-    và BẮT BUỘC chạy lại (replay) toàn bộ lệnh chặn khẩn cấp (`blocked_accounts`) và
-    `deletion_withdrawal_logs` TRƯỚC KHI mở lại quyền truy cập.
-    """
-    src_backup = Path(backup_path)
-    if not src_backup.exists():
-        raise FileNotFoundError(f"Backup file not found: {src_backup}")
-
+    """Restore the snapshot, then replay durable restrictions before unlocking."""
+    src_backup = Path(backup_path).resolve()
+    dst_path = Path(target_db_path)
+    if src_backup == dst_path.resolve():
+        raise ValueError("Bản sao lưu phải khác cơ sở dữ liệu đích.")
     actual_sha = _sha256_file(src_backup)
     if expected_sha256 and actual_sha != expected_sha256:
         raise ValueError("Checksum SHA-256 của bản sao lưu không khớp; từ chối khôi phục.")
 
-    dst_path = Path(target_db_path)
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_file = _restore_lock_file(dst_path)
+    lock_file = restore_lock_path(dst_path)
+    restore_token = uuid4().hex
     now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
-    lock_file.write_text(json.dumps({"locked": True, "started_at": now_iso}), encoding="utf-8")
+    with restriction_journal(dst_path) as journal:
+        lock_file.write_text(restore_token, encoding="ascii")
+        legacy_events = _database_restrictions(dst_path, now_iso)
+        if legacy_events:
+            for event in legacy_events:
+                remember_restriction(journal, event)
+            journal.commit()
+            journal.execute("BEGIN IMMEDIATE")
+            lock_file.write_text(restore_token, encoding="ascii")
+        events = journal_restrictions(journal)
+        events.extend(_database_restrictions(src_backup, now_iso))
+        events.extend(normalize_restriction(event, now_iso) for event in restriction_events or [])
 
-    replayed_blocks = 0
-    replayed_deletions = 0
-    api_locked_during_restore = lock_file.exists()
-
-    try:
-        with contextlib.closing(sqlite3.connect(str(src_backup), timeout=30.0)) as src_conn:
-            with contextlib.closing(sqlite3.connect(str(dst_path), timeout=30.0)) as dst_conn:
-                src_conn.backup(dst_conn)
-
-        with contextlib.closing(sqlite3.connect(str(dst_path), timeout=30.0)) as conn:
-            with conn:
-                ensure_ops_recovery_tables(conn)
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO system_maintenance_locks (lock_key, locked, reason, updated_at)
-                    VALUES ('RESTORE_IN_PROGRESS', 1, 'OPS-07 backup restore & restriction replay', ?)
-                    """,
-                    (now_iso,),
-                )
-
-                # Kết hợp cả sự kiện truyền vào và lịch sử deletion_withdrawal_logs sẵn có trong DB
-                existing_withdrawals = conn.execute(
-                    "SELECT enquiry_id, account_key, reason, requested_by, requested_at FROM deletion_withdrawal_logs"
-                ).fetchall()
-                combined_events: list[dict[str, Any]] = list(restriction_events or [])
-                for w_enq, w_acct, w_reason, w_by, w_at in existing_withdrawals:
-                    combined_events.append(
-                        {
-                            "action": "DELETE",
-                            "enquiry_id": w_enq,
-                            "account_key": w_acct,
-                            "reason": w_reason,
-                            "created_by": w_by,
-                            "requested_at": w_at,
-                        }
+        with contextlib.closing(sqlite3.connect(src_backup, timeout=30.0)) as source:
+            with contextlib.closing(sqlite3.connect(dst_path, timeout=30.0)) as target:
+                source.backup(target)
+                with target:
+                    ensure_ops_recovery_tables(target)
+                    replayed_blocks, replayed_deletions = _apply_restrictions(target, events, now_iso)
+                    target.execute(
+                        "DELETE FROM system_maintenance_locks WHERE lock_key = 'RESTORE_IN_PROGRESS'"
                     )
 
-                for evt in combined_events:
-                    action = str(evt.get("action", "BLOCK")).strip().upper()
-                    enq_id = str(evt.get("enquiry_id") or "").strip() or None
-                    acct_key = str(evt.get("account_key") or "").strip() or None
-                    reason = str(evt.get("reason") or "Replayed restriction after restore").strip()
-                    created_by = str(evt.get("created_by") or "OPS_RESTORE").strip()
-                    blocked_at = str(evt.get("blocked_at") or evt.get("requested_at") or now_iso)
-
-                    if action == "BLOCK":
-                        exists = conn.execute(
-                            """
-                            SELECT 1 FROM blocked_accounts
-                            WHERE COALESCE(enquiry_id, '') = COALESCE(?, '')
-                              AND COALESCE(account_key, '') = COALESCE(?, '')
-                            LIMIT 1
-                            """,
-                            (enq_id, acct_key),
-                        ).fetchone()
-                        if exists is None:
-                            conn.execute(
-                                """
-                                INSERT INTO blocked_accounts (enquiry_id, account_key, reason, blocked_at, created_by)
-                                VALUES (?, ?, ?, ?, ?)
-                                """,
-                                (enq_id, acct_key, reason, blocked_at, created_by),
-                            )
-                            replayed_blocks += 1
-                    elif action == "DELETE":
-                        # Ghi nhận vào deletion_withdrawal_logs nếu chưa có
-                        if enq_id or acct_key:
-                            w_exists = conn.execute(
-                                """
-                                SELECT id FROM deletion_withdrawal_logs
-                                WHERE COALESCE(enquiry_id, '') = COALESCE(?, '')
-                                  AND COALESCE(account_key, '') = COALESCE(?, '')
-                                LIMIT 1
-                                """,
-                                (enq_id, acct_key),
-                            ).fetchone()
-                            if w_exists is None:
-                                conn.execute(
-                                    """
-                                    INSERT INTO deletion_withdrawal_logs (
-                                        enquiry_id, account_key, reason, requested_by, requested_at, replayed_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?)
-                                    """,
-                                    (enq_id, acct_key, reason, created_by, blocked_at, now_iso),
-                                )
-                            else:
-                                conn.execute(
-                                    "UPDATE deletion_withdrawal_logs SET replayed_at = ? WHERE id = ?",
-                                    (now_iso, int(w_exists[0])),
-                                )
-
-                        for table in ("raw_enquiries", "clean_enquiries"):
-                            has_tbl = conn.execute(
-                                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                                (table,),
-                            ).fetchone()
-                            if not has_tbl:
-                                continue
-                            if enq_id:
-                                cur = conn.execute(f"DELETE FROM {table} WHERE enquiry_id = ?", (enq_id,))
-                                replayed_deletions += int(cur.rowcount)
-                            elif acct_key:
-                                cur = conn.execute(f"DELETE FROM {table} WHERE account_key = ?", (acct_key,))
-                                replayed_deletions += int(cur.rowcount)
-
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO system_maintenance_locks (lock_key, locked, reason, updated_at)
-                    VALUES ('RESTORE_IN_PROGRESS', 0, 'Replay completed cleanly', ?)
-                    """,
-                    (now_iso,),
-                )
-                conn.commit()
-    finally:
-        if lock_file.exists():
+        for event in events:
+            remember_restriction(journal, event)
+        journal.commit()
+        journal.execute("BEGIN IMMEDIATE")
+        # A queued restore may have taken over after the commit.
+        if lock_file.exists() and lock_file.read_text(encoding="ascii") == restore_token:
             lock_file.unlink()
 
     return {
@@ -372,10 +392,24 @@ def restore_backup_with_restriction_replay(
         "sha256_verified": actual_sha,
         "replayed_blocks": replayed_blocks,
         "replayed_deletions": replayed_deletions,
-        "api_locked_during_restore": api_locked_during_restore,
+        "api_locked_during_restore": True,
         "sec07_limitation_note": SEC07_LIMITATION_NOTE,
         "restored_at": now_iso,
     }
+
+
+def _latest_drill_backup(db_path: str | Path, backup_dir: str | Path, now: datetime) -> dict[str, Any] | None:
+    source_db = str(Path(db_path).resolve())
+    backups = []
+    for manifest_path in Path(backup_dir).glob("songnhat_backup_*.manifest.json"):
+        meta = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if meta.get("source_db") != source_db:
+            continue
+        created_at = datetime.fromisoformat(meta["created_at"])
+        if created_at <= now:
+            meta["backup_file"] = str(manifest_path.with_suffix("").with_suffix(".db"))
+            backups.append((created_at, meta))
+    return max(backups, key=lambda backup: backup[0])[1] if backups else None
 
 
 def run_recovery_drill(
@@ -395,13 +429,23 @@ def run_recovery_drill(
     ts = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0)
     drill_id = f"DRILL-{ts.strftime('%Y%m%dT%H%M%S')}"
 
-    backup_meta = create_sqlite_backup(db_path, backup_dir, now=ts, prune_expired=True)
+    backup_meta = _latest_drill_backup(db_path, backup_dir, ts)
+    prior_backup_used = backup_meta is not None
+    if backup_meta is None:
+        backup_meta = create_sqlite_backup(db_path, backup_dir, now=ts, prune_expired=True)
     drill_target = Path(target_db_path) if target_db_path else Path(backup_dir) / f"drill_restored_{ts.strftime('%Y%m%dT%H%M%S')}.db"
+    if drill_target.resolve() == Path(db_path).resolve():
+        raise ValueError("Cơ sở dữ liệu diễn tập phải khác cơ sở dữ liệu vận hành.")
+
+    with restriction_journal(db_path) as journal:
+        for event in _database_restrictions(Path(db_path), ts.isoformat()):
+            remember_restriction(journal, event)
+        current_restrictions = journal_restrictions(journal)
 
     restore_res = restore_backup_with_restriction_replay(
         backup_meta["backup_file"],
         drill_target,
-        restriction_events=restriction_events,
+        restriction_events=[*current_restrictions, *(restriction_events or [])],
         expected_sha256=backup_meta["sha256"],
     )
     elapsed_sec = round(time.perf_counter() - t0, 4)
@@ -461,6 +505,7 @@ def run_recovery_drill(
         "rpo_hours_estimate": rpo_hours_est,
         "rpo_target_hours": RPO_HOURS,
         "rpo_passed": rpo_passed,
+        "prior_backup_used": prior_backup_used,
         "sla_targets": dict(OPS07_SLA_TARGETS),
         "api_locked_during_restore": restore_res["api_locked_during_restore"],
         "triggered_by": triggered_by,

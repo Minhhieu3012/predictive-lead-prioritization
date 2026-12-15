@@ -50,12 +50,13 @@
 1. **Mục tiêu cam kết bắt buộc:**
    - **Sẵn sàng (SLA):** **`99.5%`** trong khung giờ làm việc `08:00 – 17:00` giờ VN (`AVAILABILITY_TARGET_PCT = 99.5`).
    - **Khôi phục thảm họa:** **`RTO <= 4 giờ`**, **`RPO <= 24 giờ`**, chu kỳ lưu trữ bản sao lưu SQLite WAL-safe xoay vòng **`35 ngày`** kèm mã băm SHA-256.
-2. **Quy trình 5 bước diễn tập & khôi phục thực tế (`restore_backup_with_restriction_replay()` / `POST /api/v1/ops/recovery-drill`):**
+2. **Quy trình diễn tập & khôi phục thực tế (`restore_backup_with_restriction_replay()` / `POST /api/v1/ops/recovery-drill`):**
    1. **Khóa API phục vụ:** Hệ thống tự động bật trạng thái `HOLD_RESTORE_IN_PROGRESS` (mọi yêu cầu phục vụ trả `HTTP 503`); đội Sales thực hiện phân loại thủ công dự phòng trên CRM nguồn (xem Mục 6).
    2. **Xác minh toàn vẹn SHA-256:** Kiểm tra checksum SHA-256 của tệp sao lưu WAL-safe trước khi khôi phục.
    3. **Khôi phục cơ sở dữ liệu:** Phục hồi bản sao lưu vào đích cô lập (khi diễn tập) hoặc cơ sở dữ liệu phục vụ (khi khôi phục sự cố).
-   4. **Chạy lại (Replay) bắt buộc trước khi mở khóa API (`SEC 07` / `OPS 07`):** Chạy lại **toàn bộ lệnh hạn chế (`blocked_accounts`) và xóa/rút lại đồng ý (`deletion_withdrawal_logs`)** lên cơ sở dữ liệu vừa khôi phục; kiểm chứng xác nhận **`0` hồ sơ bị chặn/xóa tái xuất hiện**.
-   5. **Ghi nhật ký kiểm toán & Mở khóa:** Ghi biên bản kiểm toán vào `recovery_audit_logs` (đo `rto_elapsed_seconds`, `rpo_hours_estimate`, `replayed_blocks`, `replayed_deletions`, `api_locked_during_restore = true`) rồi mới gỡ khóa `HOLD_RESTORE_IN_PROGRESS`.
+   4. **Chạy lại (Replay) bắt buộc trước khi mở khóa API (`SEC 07` / `OPS 07`):** Giữ và bảo vệ tệp nhật ký `<đường dẫn DB>.restrictions.db` cạnh DB vận hành. Tệp này nằm ngoài bản sao DB và tự động được đọc khi khôi phục vào đường dẫn vận hành cũ. Khi khôi phục trên máy khác, chuyển bản nhật ký còn nguyên vẹn tới cạnh DB đích trước khi chạy. Quản trị viên bổ sung qua `restriction_events` các lệnh xóa hoặc chặn đã được phê duyệt mà nhật ký chưa ghi nhận. Kiểm tra hồ sơ đã chặn hoặc xóa trước khi mở lại công việc của Sales.
+   5. **Ghi nhật ký kiểm toán & Mở khóa:** Hệ thống giữ khóa nếu sao chép hoặc replay thất bại. Sau khi xử lý nguyên nhân, chạy lại từ bản sao đã xác minh cùng nhật ký hạn chế. Endpoint diễn tập ghi kết quả vào `recovery_audit_logs`, gồm thời gian xử lý, tuổi bản sao và số bản ghi đã replay.
+   6. **Chọn điểm khôi phục:** Diễn tập ưu tiên bản sao có manifest gần nhất của DB vận hành. Dùng `prior_backup_used=true` để xác nhận kết quả RPO dựa trên bản sao đã có trước diễn tập. Khi chưa có bản sao phù hợp, kết quả chỉ kiểm tra luồng sao lưu và khôi phục tức thời.
 3. **Lộ trình hoàn thiện vận hành (`Sprint 5`, `WP 06`, tuần 10–12):**
    - Nền tảng sao lưu và nhật ký xóa được thiết lập ở Sprint 4 và chuyển tiếp hoàn thiện quy trình diễn tập khôi phục tự động + kiểm chứng replay tại **Sprint 5 (`WP 06`, tuần 10–12)**; khi lên hạ tầng Cloud VN sản xuất, `ADMINISTRATOR` phải chạy lại diễn tập thực tế trên hạ tầng thật trước khi đóng Gate G4.
 4. **Giới hạn & Tác động lên mô hình đã huấn luyện (`SEC 07` / `Annex C` / `Annex F`):**

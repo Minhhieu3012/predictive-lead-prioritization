@@ -12,6 +12,8 @@ from typing import Any
 import pandas as pd
 
 from src.rules.rules_engine import RULES_LABEL
+from src.security.contact_restrictions import STALE_HOLD_HOURS, read_contact_restrictions, read_source_freshness
+from src.security.restriction_journal import restore_lock_path, restriction_journal
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -29,6 +31,14 @@ EXPORTABLE_TABLES = (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL_MANIFEST = PROJECT_ROOT / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+ENQUIRY_REFERENCE_COLUMNS = (
+    "enquiry_id", "canonical_enquiry_id", "merged_enquiry_id",
+    "surviving_enquiry_id", "duplicate_enquiry_id",
+)
+
+
+class ExportHoldError(ValueError):
+    """The source is currently held from export."""
 
 
 def _sha256_file(path: Path) -> str:
@@ -45,6 +55,7 @@ def export_portable_exit_bundle(
     *,
     tables: tuple[str, ...] = EXPORTABLE_TABLES,
     model_manifest_path: str | Path | None = DEFAULT_MODEL_MANIFEST,
+    require_fresh_source: bool = False,
 ) -> dict[str, Any]:
     """
     OPS-08 & DEL-04 (PLPT-91): Xuất toàn bộ dữ liệu được phép, cấu trúc bảng (SQL + JSON),
@@ -56,41 +67,63 @@ def export_portable_exit_bundle(
     if not src_db.exists():
         raise FileNotFoundError(f"Database not found: {src_db}")
 
-    out_dir = Path(export_dir)
+    with restriction_journal(src_db), contextlib.closing(sqlite3.connect(src_db, timeout=30.0)) as conn, conn:
+        # Serialize publication with writes so a block acknowledged first governs this bundle.
+        if restore_lock_path(src_db).exists():
+            raise ExportHoldError("HOLD_RESTORE_IN_PROGRESS: Đang khôi phục và áp dụng lệnh chặn.")
+        conn.execute("BEGIN IMMEDIATE")
+        if require_fresh_source:
+            conn.row_factory = sqlite3.Row
+            has_queue = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='clean_enquiries'"
+            ).fetchone()
+            rows = [dict(row) for row in conn.execute("SELECT * FROM clean_enquiries")] if has_queue else []
+            age_hours, _ = read_source_freshness(conn, rows)
+            if age_hours is None or age_hours > STALE_HOLD_HOURS:
+                raise ExportHoldError("HOLD_STALE_DATA: Nguồn dữ liệu bị thiếu hoặc quá hạn.")
+        return _write_bundle(conn, src_db, Path(export_dir), tables, model_manifest_path)
+
+
+def _write_bundle(
+    conn: sqlite3.Connection,
+    src_db: Path,
+    out_dir: Path,
+    tables: tuple[str, ...],
+    model_manifest_path: str | Path | None,
+) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     exported_files: dict[str, dict[str, Any]] = {}
     ddl_map: dict[str, str] = {}
     file_checksums: list[dict[str, Any]] = []
 
-    with contextlib.closing(sqlite3.connect(str(src_db))) as conn:
-        with conn:
-            existing_tables = {
-                row[0]: row[1]
-                for row in conn.execute(
-                    "SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL"
-                ).fetchall()
-            }
-
-            for table in tables:
-                if table not in existing_tables:
-                    continue
-                ddl_map[table] = existing_tables[table]
-                df = pd.read_sql_query(f"SELECT * FROM {table}", conn)
-                safe_cols = [c for c in df.columns if not str(c).endswith("_DO_NOT_USE")]
-                safe_df = df[safe_cols]
-                csv_path = out_dir / f"{table}.csv"
-                safe_df.to_csv(csv_path, index=False, encoding="utf-8")
-                sha = _sha256_file(csv_path)
-                row_count = int(len(safe_df))
-                exported_files[table] = {
-                    "file": csv_path.name,
-                    "row_count": row_count,
-                    "columns": list(safe_cols),
-                    "sha256": sha,
-                }
-                file_checksums.append(
-                    {"file": csv_path.name, "kind": "table_csv", "row_count": row_count, "sha256": sha}
-                )
+    existing_tables = dict(conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL"
+    ))
+    blocked_enquiries, blocked_accounts = read_contact_restrictions(conn)
+    for table in tables:
+        if table not in existing_tables or table not in EXPORTABLE_TABLES:
+            continue
+        ddl_map[table] = existing_tables[table]
+        df = pd.read_sql_query(f'SELECT * FROM "{table}"', conn)
+        for column in ENQUIRY_REFERENCE_COLUMNS:
+            if column in df:
+                df = df.loc[~df[column].astype("string").str.strip().isin(blocked_enquiries)]
+        if "account_key" in df:
+            df = df.loc[~df["account_key"].astype("string").str.strip().isin(blocked_accounts)]
+        safe_cols = [c for c in df.columns if not str(c).endswith("_DO_NOT_USE")]
+        csv_path = out_dir / f"{table}.csv"
+        df[safe_cols].to_csv(csv_path, index=False, encoding="utf-8")
+        sha = _sha256_file(csv_path)
+        row_count = len(df)
+        exported_files[table] = {
+            "file": csv_path.name,
+            "row_count": row_count,
+            "columns": list(safe_cols),
+            "sha256": sha,
+        }
+        file_checksums.append(
+            {"file": csv_path.name, "kind": "table_csv", "row_count": row_count, "sha256": sha}
+        )
 
     schema_json_path = out_dir / "schema_ddl.json"
     schema_json_path.write_text(json.dumps(ddl_map, indent=2, ensure_ascii=False), encoding="utf-8")

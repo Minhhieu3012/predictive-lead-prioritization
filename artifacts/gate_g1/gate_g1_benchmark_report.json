@@ -2,6 +2,7 @@
   "evaluation_version": "gate-g1-eval-v1.1.0",
   "data_origin": "SYNTHETIC",
   "model_version": "plpt-logreg-v1.0.0",
+  "model_artifact_sha256": "sha256:cebc9a2fbc8884e5869b75bddfad4dca38ef99c28c2cf41fed2fa2c4fe254113",
   "capacity_k": 25,
   "train_cohort_counts": {
     "total": 1162,
@@ -41,8 +42,10 @@
   },
   "score_coverage": {
     "rules_baseline_score_coverage_pct": 100.0,
+    "current_lawful_fifo_score_coverage_pct": 100.0,
     "candidate_model_score_coverage_pct": 100.0,
     "rules_baseline_valid_scores": 50,
+    "current_lawful_fifo_valid_scores": 50,
     "candidate_model_valid_scores": 50,
     "total_eligible": 50
   },
@@ -56,21 +59,9 @@
     "alerts": [
       {
         "dimension": "cohort_date",
-        "segment": "2026-12-05",
-        "total_count": 17,
-        "missing_count": 17,
-        "missing_pct": 100.0,
-        "overall_missing_pct": 100.0,
-        "diff_from_overall_pp": 0.0,
-        "reasons": [
-          "MISSING_PCT_GT_20PCT"
-        ]
-      },
-      {
-        "dimension": "cohort_date",
-        "segment": "2026-12-06",
-        "total_count": 33,
-        "missing_count": 33,
+        "segment": "2026-12-15",
+        "total_count": 42,
+        "missing_count": 42,
         "missing_pct": 100.0,
         "overall_missing_pct": 100.0,
         "diff_from_overall_pp": 0.0,
@@ -80,7 +71,7 @@
       },
       {
         "dimension": "cohort_week",
-        "segment": "2026-W49",
+        "segment": "2026-W51",
         "total_count": 50,
         "missing_count": 50,
         "missing_pct": 100.0,
@@ -222,18 +213,18 @@
     "dimension_summaries": {
       "cohort_date": [
         {
-          "segment": "2026-12-05",
-          "total_count": 17,
-          "missing_count": 17,
+          "segment": "2026-12-14",
+          "total_count": 8,
+          "missing_count": 8,
           "missing_pct": 100.0,
           "diff_from_overall_pp": 0.0,
-          "eligible_size": true,
-          "flagged": true
+          "eligible_size": false,
+          "flagged": false
         },
         {
-          "segment": "2026-12-06",
-          "total_count": 33,
-          "missing_count": 33,
+          "segment": "2026-12-15",
+          "total_count": 42,
+          "missing_count": 42,
           "missing_pct": 100.0,
           "diff_from_overall_pp": 0.0,
           "eligible_size": true,
@@ -242,7 +233,7 @@
       ],
       "cohort_week": [
         {
-          "segment": "2026-W49",
+          "segment": "2026-W51",
           "total_count": 50,
           "missing_count": 50,
           "missing_pct": 100.0,
@@ -379,8 +370,37 @@
     }
   },
   "sealed_cohort_fingerprint": "3363339bb3a57fdaa871f8132467c6371aded758331be6b75213a15d883644f9",
+  "stronger_baseline_name": "RULES_BASELINE",
+  "baselines_comparison": {
+    "stronger_baseline_name": "RULES_BASELINE",
+    "stronger_baseline_precision_at_k": 0.0,
+    "RULES_BASELINE": {
+      "selected_count": 33,
+      "precision_at_k_conservative": 0.0,
+      "precision_at_k_upper_bound": 1.0,
+      "recall_at_k": 0.0,
+      "average_precision": 0.0,
+      "selected_outcome_coverage_pct": 0.0,
+      "score_coverage_pct": 100.0,
+      "valid_score_count": 50,
+      "new_account_precision_at_k": 0.0,
+      "returning_account_precision_at_k": 0.0
+    },
+    "CURRENT_LAWFUL_FIFO": {
+      "selected_count": 33,
+      "precision_at_k_conservative": 0.0,
+      "precision_at_k_upper_bound": 1.0,
+      "recall_at_k": 0.0,
+      "average_precision": 0.0,
+      "selected_outcome_coverage_pct": 0.0,
+      "score_coverage_pct": 100.0,
+      "valid_score_count": 50,
+      "new_account_precision_at_k": 0.0,
+      "returning_account_precision_at_k": 0.0
+    }
+  },
   "rules_baseline_metrics": {
-    "selected_count": 42,
+    "selected_count": 33,
     "precision_at_k_conservative": 0.0,
     "precision_at_k_upper_bound": 1.0,
     "recall_at_k": 0.0,
@@ -392,7 +412,7 @@
     "returning_account_precision_at_k": 0.0
   },
   "candidate_model_metrics": {
-    "selected_count": 42,
+    "selected_count": 33,
     "precision_at_k_conservative": 0.0,
     "precision_at_k_upper_bound": 1.0,
     "recall_at_k": 0.0,

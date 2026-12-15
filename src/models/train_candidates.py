@@ -121,6 +121,32 @@ class TabularPreprocessor:
         digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode("utf-8")).hexdigest()
         return f"sha256:{digest[:32]}"
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "feature_cols": list(self.feature_cols),
+            "num_cols": list(self.num_cols),
+            "cat_cols": list(self.cat_cols),
+            "num_medians": {k: float(v) for k, v in self.num_medians.items()},
+            "num_means": {k: float(v) for k, v in self.num_means.items()},
+            "num_stds": {k: float(v) for k, v in self.num_stds.items()},
+            "cat_categories": {k: list(v) for k, v in self.cat_categories.items()},
+            "output_feature_names": list(self.output_feature_names),
+            "raw_feature_map": list(self.raw_feature_map),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TabularPreprocessor":
+        obj = cls(list(data["feature_cols"]))
+        obj.num_cols = list(data.get("num_cols", []))
+        obj.cat_cols = list(data.get("cat_cols", []))
+        obj.num_medians = {k: float(v) for k, v in data.get("num_medians", {}).items()}
+        obj.num_means = {k: float(v) for k, v in data.get("num_means", {}).items()}
+        obj.num_stds = {k: float(v) for k, v in data.get("num_stds", {}).items()}
+        obj.cat_categories = {k: list(v) for k, v in data.get("cat_categories", {}).items()}
+        obj.output_feature_names = list(data.get("output_feature_names", []))
+        obj.raw_feature_map = list(data.get("raw_feature_map", []))
+        return obj
+
 
 class RegularizedLogisticRegressionModel:
     """L2-regularized Logistic Regression (lbfgs, C=1.0, random_state=42)."""
@@ -174,6 +200,26 @@ class RegularizedLogisticRegressionModel:
         # Quy đổi về điểm thứ hạng [0..100] (không hiển thị % thắng)
         return np.round(probs * 100.0, 6)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "c_reg": float(self.c_reg),
+            "max_iter": int(self.max_iter),
+            "random_state": int(self.random_state),
+            "coef": [float(v) for v in self.coef_.tolist()],
+            "intercept": float(self.intercept_),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RegularizedLogisticRegressionModel":
+        obj = cls(
+            c_reg=float(data.get("c_reg", 1.0)),
+            max_iter=int(data.get("max_iter", 1000)),
+            random_state=int(data.get("random_state", 42)),
+        )
+        obj.coef_ = np.array([float(v) for v in data.get("coef", [])], dtype=float)
+        obj.intercept_ = float(data.get("intercept", 0.0))
+        return obj
+
 
 class _TreeNode:
     def __init__(
@@ -192,6 +238,27 @@ class _TreeNode:
         self.threshold = threshold
         self.left = left
         self.right = right
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "value": float(self.value),
+            "n_samples": int(self.n_samples),
+            "feature_idx": int(self.feature_idx) if self.feature_idx is not None else None,
+            "threshold": float(self.threshold) if self.threshold is not None else None,
+            "left": self.left.to_dict() if self.left is not None else None,
+            "right": self.right.to_dict() if self.right is not None else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "_TreeNode":
+        return cls(
+            value=float(data["value"]),
+            n_samples=int(data["n_samples"]),
+            feature_idx=int(data["feature_idx"]) if data.get("feature_idx") is not None else None,
+            threshold=float(data["threshold"]) if data.get("threshold") is not None else None,
+            left=cls.from_dict(data["left"]) if data.get("left") is not None else None,
+            right=cls.from_dict(data["right"]) if data.get("right") is not None else None,
+        )
 
 
 class ShallowDecisionTreeModel:
@@ -285,13 +352,38 @@ class ShallowDecisionTreeModel:
             return np.array([], dtype=float)
         return np.array([round(self.predict_one_with_path(row)[0] * 100.0, 6) for row in x], dtype=float)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "max_depth": int(self.max_depth),
+            "min_samples_leaf": int(self.min_samples_leaf),
+            "random_state": int(self.random_state),
+            "root": self.root.to_dict() if self.root is not None else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ShallowDecisionTreeModel":
+        obj = cls(
+            max_depth=int(data.get("max_depth", 4)),
+            min_samples_leaf=int(data.get("min_samples_leaf", 20)),
+            random_state=int(data.get("random_state", 42)),
+        )
+        obj.root = _TreeNode.from_dict(data["root"]) if data.get("root") is not None else None
+        return obj
+
+
+def _is_missing_timestamp(val: Any) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, float) and np.isnan(val):
+        return True
+    s = str(val).strip()
+    return not s or s.lower() in {"nan", "none", "null", "nat"}
+
 
 def _parse_iso(val: Any) -> datetime | None:
-    if val is None:
+    if _is_missing_timestamp(val):
         return None
     s = str(val).strip()
-    if not s or s.lower() in {"nan", "none", "null"}:
-        return None
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
         if dt.tzinfo is None:
@@ -307,29 +399,56 @@ def filter_mature_training_rows(
     training_cutoff_t0: str,
 ) -> pd.DataFrame:
     """
-    CF-05 & Spec 05:
+    CF-05, MOD 03 & Spec 05:
     - Hợp nhất theo enquiry_id, chỉ giữ nhãn POSITIVE / NEGATIVE (loại bỏ UNKNOWN).
-    - Chỉ giữ các bản ghi có t0_time + 60 ngày <= training_cutoff_t0 (loại bỏ chân trời chưa chín).
+    - Chỉ giữ các bản ghi đồng thời đạt:
+      1) t0_time + 60 ngày <= training_cutoff_t0 (loại bỏ chân trời chưa chín).
+      2) Nếu outcomes_df có cột event_time: parse hợp lệ và event_time <= training_cutoff_t0.
+      3) Nếu outcomes_df có cột recorded_at: nếu khác rỗng thì parse hợp lệ và recorded_at <= training_cutoff_t0
+         (rỗng sẽ fallback theo event_time nếu có; sai định dạng bị loại bỏ).
     """
     cutoff_dt = _parse_iso(training_cutoff_t0)
     if cutoff_dt is None:
         raise ValueError(f"Invalid training_cutoff_t0: {training_cutoff_t0}")
 
+    has_event_time = "event_time" in outcomes_df.columns
+    has_recorded_at = "recorded_at" in outcomes_df.columns
+    out_cols = ["enquiry_id", "label"]
+    if has_event_time:
+        out_cols.append("event_time")
+    if has_recorded_at:
+        out_cols.append("recorded_at")
+
     merged = enquiries_df.merge(
-        outcomes_df[["enquiry_id", "label"]],
+        outcomes_df[out_cols],
         on="enquiry_id",
         how="inner",
+        suffixes=("_enq", ""),
     )
     merged["label_norm"] = merged["label"].astype(str).str.strip().str.upper()
     merged = merged[merged["label_norm"].isin({"POSITIVE", "NEGATIVE"})].copy()
 
-    keep_mask = []
-    for t0_raw in merged["t0_time"]:
+    t0_series = merged["t0_time"].tolist()
+    event_series = merged["event_time"].tolist() if has_event_time else [None] * len(merged)
+    recorded_series = merged["recorded_at"].tolist() if has_recorded_at else [None] * len(merged)
+
+    keep_mask: list[bool] = []
+    for t0_raw, evt_raw, rec_raw in zip(t0_series, event_series, recorded_series):
         t0_dt = _parse_iso(t0_raw)
-        if t0_dt is None:
+        if t0_dt is None or (t0_dt + timedelta(days=MATURE_HORIZON_DAYS)) > cutoff_dt:
             keep_mask.append(False)
-        else:
-            keep_mask.append((t0_dt + timedelta(days=MATURE_HORIZON_DAYS)) <= cutoff_dt)
+            continue
+        if has_event_time:
+            evt_dt = _parse_iso(evt_raw)
+            if evt_dt is None or evt_dt > cutoff_dt:
+                keep_mask.append(False)
+                continue
+        if has_recorded_at and not _is_missing_timestamp(rec_raw):
+            rec_dt = _parse_iso(rec_raw)
+            if rec_dt is None or rec_dt > cutoff_dt:
+                keep_mask.append(False)
+                continue
+        keep_mask.append(True)
 
     return merged.loc[keep_mask].copy()
 
@@ -380,6 +499,19 @@ def train_candidate_models(
         "g0_floor_met": g0_floor_met,
     }
 
+    artifact_payload = {
+        "model_version": model_version,
+        "random_seed": 42,
+        "feature_columns_used": feature_cols,
+        "preprocessor": preprocessor.to_dict(),
+        "logreg": logreg.to_dict(),
+        "dtree": dtree.to_dict(),
+    }
+    artifact_bytes = json.dumps(
+        artifact_payload, indent=2, sort_keys=True, ensure_ascii=False
+    ).encode("utf-8")
+    artifact_sha256 = f"sha256:{hashlib.sha256(artifact_bytes).hexdigest()}"
+
     manifest = {
         "model_version": model_version,
         "candidate_type": "REGULARIZED_LOGISTIC_REGRESSION",
@@ -395,6 +527,8 @@ def train_candidate_models(
         "feature_columns_used": feature_cols,
         "feature_dictionary_hash": get_feature_dictionary_hash(feature_cols),
         "preprocessor_hash": preprocessor.hash_state(),
+        "model_artifact_file": "model_artifact.json",
+        "model_artifact_sha256": artifact_sha256,
         "numerical_tolerance": 1e-6,
         "approval_status": "PENDING_GATE_G1_REVIEW",
         "serving_mode_locked": "RULES_BASELINE",
@@ -403,6 +537,7 @@ def train_candidate_models(
     if artifact_dir is not None:
         out_dir = Path(artifact_dir) / model_version
         out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "model_artifact.json").write_bytes(artifact_bytes)
         (out_dir / "manifest.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False),
             encoding="utf-8",
@@ -414,6 +549,50 @@ def train_candidate_models(
         "logreg": logreg,
         "dtree": dtree,
         "feature_columns": feature_cols,
+    }
+
+
+def load_model_artifact(path: str | Path) -> dict[str, Any]:
+    """MOD 08: Nạp lại model_artifact.json kèm xác thực SHA-256 và preprocessor_hash."""
+    target = Path(path)
+    manifest_path = target / "manifest.json" if target.is_dir() else target
+    if not manifest_path.exists():
+        raise ValueError(f"Manifest file not found: {manifest_path}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    artifact_file = manifest.get("model_artifact_file")
+    expected_sha = manifest.get("model_artifact_sha256")
+    if not artifact_file or not expected_sha:
+        raise ValueError("Manifest missing model_artifact_file or model_artifact_sha256")
+
+    artifact_path = manifest_path.parent / str(artifact_file)
+    if not artifact_path.exists():
+        raise ValueError(f"Model artifact file not found: {artifact_path}")
+
+    raw_bytes = artifact_path.read_bytes()
+    actual_sha = f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
+    if actual_sha != str(expected_sha):
+        raise ValueError(
+            f"Model artifact SHA-256 checksum mismatch: expected {expected_sha}, got {actual_sha}"
+        )
+
+    payload = json.loads(raw_bytes.decode("utf-8"))
+    preprocessor = TabularPreprocessor.from_dict(payload["preprocessor"])
+    logreg = RegularizedLogisticRegressionModel.from_dict(payload["logreg"])
+    dtree = ShallowDecisionTreeModel.from_dict(payload["dtree"])
+
+    expected_prep_hash = manifest.get("preprocessor_hash")
+    if preprocessor.hash_state() != expected_prep_hash:
+        raise ValueError(
+            f"Preprocessor hash mismatch: expected {expected_prep_hash}, got {preprocessor.hash_state()}"
+        )
+
+    return {
+        "manifest": manifest,
+        "preprocessor": preprocessor,
+        "logreg": logreg,
+        "dtree": dtree,
+        "model_artifact_sha256": actual_sha,
     }
 
 

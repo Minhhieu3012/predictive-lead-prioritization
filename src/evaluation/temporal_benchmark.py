@@ -10,7 +10,12 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
+from src.rules.rules_engine import is_tier0_urgent
+
 VN_TZ = timezone(timedelta(hours=7))
+
+_FIFO_TIER0_BONUS = 1e12
+_FIFO_TS_CAP = 1e11
 
 MIN_SEALED_TOTAL = 200
 MIN_SEALED_POS = 40
@@ -430,6 +435,41 @@ def check_concentrated_missing_labels(
     }
 
 
+def compute_current_lawful_fifo_scores(
+    df: pd.DataFrame,
+    now_reference: str | None = None,
+) -> np.ndarray:
+    """
+    Tính điểm cho baseline hiện hành hợp lệ (CURRENT_LAWFUL_FIFO):
+    - Ưu tiên TIER_0 trước (is_urgent_replacement == 'Urgent' hoặc contract_due_date
+      trong hạn gấp/quá hạn theo is_tier0_urgent của rules_engine).
+    - Sau đó FIFO theo t0_time tăng dần (hồ sơ đến sớm hơn có điểm cao hơn).
+    - Luôn trả về mảng float hữu hạn (không NaN/inf) và bất biến với thứ tự dòng.
+    """
+    if df is None or df.empty:
+        return np.array([], dtype=float)
+
+    fixed_ref_dt = _parse_iso(now_reference) if now_reference is not None else None
+    scores = np.empty(len(df), dtype=float)
+
+    for idx, row in enumerate(df.to_dict(orient="records")):
+        ref_dt = (
+            fixed_ref_dt
+            if fixed_ref_dt is not None
+            else (_parse_iso(row.get("queue_date")) or _parse_iso(row.get("t0_time")))
+        )
+        tier0, _ = is_tier0_urgent(row, now=ref_dt)
+        t0_ts = _parse_iso_to_utc_ts(row.get("t0_time"))
+        if math.isfinite(t0_ts):
+            clamped_ts = max(-_FIFO_TS_CAP, min(_FIFO_TS_CAP, t0_ts))
+            fifo_component = _FIFO_TS_CAP - clamped_ts
+        else:
+            fifo_component = 0.0
+        scores[idx] = (_FIFO_TIER0_BONUS if tier0 else 0.0) + fifo_component
+
+    return scores
+
+
 def _evaluate_method_metrics(
     cohort_df: pd.DataFrame,
     score_col: str,
@@ -473,10 +513,22 @@ def _evaluate_method_metrics(
     df["_has_score"] = finite_scores
     df["_sort_score"] = np.where(finite_scores, numeric_scores.to_numpy(dtype=float), -1e18)
 
-    if "is_urgent_replacement" in df.columns:
-        df["_is_tier0"] = (
-            df["is_urgent_replacement"].astype(str).str.strip().str.lower().isin({"urgent", "true", "1"})
-        )
+    tier0_fields = (
+        "is_urgent_replacement",
+        "urgency_flag_at_t0",
+        "urgency_flag",
+        "contract_due_date",
+        "sla_due_date",
+        "commitment_due_date",
+    )
+    if any(col in df.columns for col in tier0_fields):
+        df["_is_tier0"] = [
+            is_tier0_urgent(
+                row,
+                now=_parse_iso(row.get("queue_date")) or _parse_iso(row.get("t0_time")),
+            )[0]
+            for row in df.to_dict(orient="records")
+        ]
     else:
         df["_is_tier0"] = False
 
@@ -606,12 +658,14 @@ def evaluate_temporal_cohort(
     capacity_k: int = 25,
     baseline_score_col: str = "baseline_score",
     model_score_col: str = "model_score",
+    current_baseline_score_col: str | None = None,
     lock_file: str | Path | None = None,
     carry_over_backlog: bool = True,
 ) -> dict[str, Any]:
     """
     Kiểm định trên tập sealed cohort sau training_cutoff_t0:
     - Tối thiểu 200 hồ sơ, >= 40 POSITIVE, >= 40 NEGATIVE, >= 90% độ phủ nhãn trưởng thành.
+    - So sánh mô hình với baseline phi dự đoán mạnh hơn giữa RULES_BASELINE và CURRENT_LAWFUL_FIFO.
     - Xử lý an toàn DataFrame rỗng hoàn toàn (không có cột) và baseline = 0 không sinh NaN/inf.
     - Trả về đầy đủ metrics conservative, upper bound, Recall@K, AP shuffle-invariant,
       prevalence, score_coverage_pct, concentrated_missing_labels và phân tích New vs Returning.
@@ -622,16 +676,18 @@ def evaluate_temporal_cohort(
     cutoff_utc_ts = cutoff_dt.astimezone(timezone.utc).timestamp()
 
     if sealed_df is None or sealed_df.empty or "t0_time" not in sealed_df.columns:
-        df = pd.DataFrame(
-            columns=[
-                "enquiry_id",
-                "t0_time",
-                "label",
-                "label_norm",
-                baseline_score_col,
-                model_score_col,
-            ]
-        )
+        fifo_score_col = current_baseline_score_col or "_current_lawful_fifo_score"
+        empty_cols = [
+            "enquiry_id",
+            "t0_time",
+            "label",
+            "label_norm",
+            baseline_score_col,
+            model_score_col,
+        ]
+        if fifo_score_col not in empty_cols:
+            empty_cols.append(fifo_score_col)
+        df = pd.DataFrame(columns=empty_cols)
     else:
         df = sealed_df.copy()
         if "enquiry_id" not in df.columns:
@@ -644,6 +700,15 @@ def evaluate_temporal_cohort(
         df["_cohort_week"] = [_format_vn_week(t) for t in df["t0_time"]]
         df["_canonical_id"] = _resolve_canonical_ids(df)
         df["label_norm"] = _normalize_label_series(df)
+        if current_baseline_score_col and current_baseline_score_col in df.columns:
+            fifo_score_col = current_baseline_score_col
+        else:
+            fifo_score_col = "_current_lawful_fifo_score"
+            df[fifo_score_col] = (
+                compute_current_lawful_fifo_scores(df)
+                if not df.empty
+                else pd.Series(dtype=float)
+            )
 
     canonical_df = _build_canonical_unique_df(df)
 
@@ -674,6 +739,13 @@ def evaluate_temporal_cohort(
         canonical_df=canonical_df,
         carry_over_backlog=carry_over_backlog,
     )
+    fifo_metrics = _evaluate_method_metrics(
+        df,
+        fifo_score_col,
+        capacity_k,
+        canonical_df=canonical_df,
+        carry_over_backlog=carry_over_backlog,
+    )
     model_metrics = _evaluate_method_metrics(
         df,
         model_score_col,
@@ -682,13 +754,31 @@ def evaluate_temporal_cohort(
         carry_over_backlog=carry_over_backlog,
     )
 
-    base_p = base_metrics["precision_at_k_conservative"]
+    rules_p = base_metrics["precision_at_k_conservative"]
+    fifo_p = fifo_metrics["precision_at_k_conservative"]
+    if fifo_p > rules_p:
+        stronger_baseline_name = "CURRENT_LAWFUL_FIFO"
+        stronger_metrics = fifo_metrics
+    else:
+        stronger_baseline_name = "RULES_BASELINE"
+        stronger_metrics = base_metrics
+    stronger_p = stronger_metrics["precision_at_k_conservative"]
+
     model_p = model_metrics["precision_at_k_conservative"]
-    if base_p > 0.0 and math.isfinite(base_p) and math.isfinite(model_p):
-        raw_lift = model_p / base_p
+    if stronger_p > 0.0 and math.isfinite(stronger_p) and math.isfinite(model_p):
+        raw_lift = model_p / stronger_p
         lift = round(raw_lift, 4) if math.isfinite(raw_lift) else None
     else:
         lift = None
+
+    rules_metrics_public = {k: v for k, v in base_metrics.items() if k != "selected_df"}
+    fifo_metrics_public = {k: v for k, v in fifo_metrics.items() if k != "selected_df"}
+    baselines_comparison = {
+        "stronger_baseline_name": stronger_baseline_name,
+        "stronger_baseline_precision_at_k": stronger_p,
+        "RULES_BASELINE": rules_metrics_public,
+        "CURRENT_LAWFUL_FIFO": fifo_metrics_public,
+    }
 
     return {
         "capacity_k": capacity_k,
@@ -704,8 +794,10 @@ def evaluate_temporal_cohort(
         "prevalence": prevalence,
         "score_coverage": {
             "rules_baseline_score_coverage_pct": base_metrics["score_coverage_pct"],
+            "current_lawful_fifo_score_coverage_pct": fifo_metrics["score_coverage_pct"],
             "candidate_model_score_coverage_pct": model_metrics["score_coverage_pct"],
             "rules_baseline_valid_scores": base_metrics["valid_score_count"],
+            "current_lawful_fifo_valid_scores": fifo_metrics["valid_score_count"],
             "candidate_model_valid_scores": model_metrics["valid_score_count"],
             "total_eligible": total_eligible,
         },
@@ -713,10 +805,13 @@ def evaluate_temporal_cohort(
         "concentrated_missing_labels_ok": concentrated_missing["concentrated_missing_labels_ok"],
         "floor_met": floor_met,
         "coverage_gate_met": coverage_met
-        and base_metrics["selected_outcome_coverage_pct"] >= MIN_OUTCOME_COVERAGE_PCT
+        and stronger_metrics["selected_outcome_coverage_pct"] >= MIN_OUTCOME_COVERAGE_PCT
         and model_metrics["selected_outcome_coverage_pct"] >= MIN_OUTCOME_COVERAGE_PCT,
         "sealed_cohort_fingerprint": verify_and_lock_sealed_cohort(df, training_cutoff_t0, lock_file=lock_file),
-        "rules_baseline_metrics": {k: v for k, v in base_metrics.items() if k != "selected_df"},
+        "stronger_baseline_name": stronger_baseline_name,
+        "stronger_baseline_precision_at_k": stronger_p,
+        "baselines_comparison": baselines_comparison,
+        "rules_baseline_metrics": rules_metrics_public,
         "candidate_model_metrics": {k: v for k, v in model_metrics.items() if k != "selected_df"},
         "segment_breakdown": {
             "new_accounts": {
@@ -734,6 +829,6 @@ def evaluate_temporal_cohort(
         },
         "precision_at_k_lift": lift,
         "sealed_df": df,
-        "baseline_selected_df": base_metrics["selected_df"],
+        "baseline_selected_df": stronger_metrics["selected_df"],
         "model_selected_df": model_metrics["selected_df"],
     }

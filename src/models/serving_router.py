@@ -1,12 +1,14 @@
 """PLPT-56: Rules-First Serving Router with Mandatory Automatic Fallback."""
 
 from dataclasses import asdict, dataclass
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Optional
 
-from src.rules.rules_engine import RULES_LABEL, build_queue
+from src.rules.rules_engine import RULES_LABEL, _parse_datetime, build_queue
 
 DEFAULT_SERVING_MODE = RULES_LABEL
 FALLBACK_SERVING_MODE = "FALLBACK_RULES_BASELINE"
@@ -35,6 +37,27 @@ def _load_json_if_path(source: dict[str, Any] | str | Path | None) -> dict[str, 
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _normalize_sha256(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    return raw[7:] if raw.startswith("sha256:") else raw
+
+
+def _extract_finite_scores(scores_by_id: dict[str, float] | None) -> dict[str, float]:
+    finite: dict[str, float] = {}
+    if not scores_by_id:
+        return finite
+    for raw_id, raw_score in scores_by_id.items():
+        if raw_score is None or isinstance(raw_score, bool):
+            continue
+        try:
+            val = float(raw_score)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(val):
+            finite[str(raw_id).strip()] = val
+    return finite
 
 
 def get_active_scoring_mode() -> str:
@@ -76,6 +99,7 @@ def resolve_serving_route(
     """
     report_data = _load_json_if_path(gate_g1_report)
     manifest_data = _load_json_if_path(manifest)
+    manifest_path = Path(manifest) if isinstance(manifest, (str, Path)) else None
     model_version = (
         str(manifest_data.get("model_version"))
         if manifest_data and manifest_data.get("model_version")
@@ -181,6 +205,57 @@ def resolve_serving_route(
                 shadow_enabled=shadow_enabled,
             )
 
+    if report_data is not None and manifest_data is not None:
+        report_ver = str(report_data.get("model_version") or "").strip()
+        manifest_ver = str(manifest_data.get("model_version") or "").strip()
+        if report_ver and report_ver != manifest_ver:
+            return ServingRouteDecision(
+                active_mode=FALLBACK_SERVING_MODE,
+                rules_only_enforced=True,
+                fallback_triggered=True,
+                fallback_reason="MODEL_VERSION_MISMATCH",
+                model_version=model_version,
+                shadow_enabled=shadow_enabled,
+            )
+
+        report_sha = _normalize_sha256(report_data.get("model_artifact_sha256"))
+        manifest_sha = _normalize_sha256(manifest_data.get("model_artifact_sha256"))
+        if report_sha and manifest_sha and report_sha != manifest_sha:
+            return ServingRouteDecision(
+                active_mode=FALLBACK_SERVING_MODE,
+                rules_only_enforced=True,
+                fallback_triggered=True,
+                fallback_reason="MODEL_ARTIFACT_CHECKSUM_MISMATCH",
+                model_version=model_version,
+                shadow_enabled=shadow_enabled,
+            )
+
+    if manifest_data is not None and manifest_path is not None and manifest_path.exists():
+        manifest_sha = _normalize_sha256(manifest_data.get("model_artifact_sha256"))
+        artifact_file = str(manifest_data.get("model_artifact_file") or "").strip()
+        if manifest_sha and artifact_file:
+            manifest_dir = manifest_path.parent.resolve()
+            artifact_path = (manifest_dir / artifact_file).resolve()
+            if not artifact_path.is_relative_to(manifest_dir) or not artifact_path.is_file():
+                return ServingRouteDecision(
+                    active_mode=FALLBACK_SERVING_MODE,
+                    rules_only_enforced=True,
+                    fallback_triggered=True,
+                    fallback_reason="MODEL_ARTIFACT_TAMPERED_OR_MISSING",
+                    model_version=model_version,
+                    shadow_enabled=shadow_enabled,
+                )
+            actual_sha = hashlib.sha256(artifact_path.read_bytes()).hexdigest().lower()
+            if actual_sha != manifest_sha:
+                return ServingRouteDecision(
+                    active_mode=FALLBACK_SERVING_MODE,
+                    rules_only_enforced=True,
+                    fallback_triggered=True,
+                    fallback_reason="MODEL_ARTIFACT_TAMPERED_OR_MISSING",
+                    model_version=model_version,
+                    shadow_enabled=shadow_enabled,
+                )
+
     return ServingRouteDecision(
         active_mode=PREDICTIVE_SERVING_MODE,
         rules_only_enforced=False,
@@ -198,13 +273,70 @@ def route_queue_scoring(
     exclude_closed: bool = True,
     route_decision: ServingRouteDecision | None = None,
     shadow_scores_by_id: dict[str, float] | None = None,
+    model_scores_by_id: dict[str, float] | None = None,
+    queue_builder=None,
 ) -> dict[str, Any]:
     """
     Định tuyến chấm điểm hàng đợi: luôn dùng `rules_engine.build_queue` làm trục chính Rules-First
-    khi ở `RULES_BASELINE` hoặc `FALLBACK_RULES_BASELINE`; điểm shadow (nếu có) chỉ lưu tham chiếu ngầm.
+    khi ở `RULES_BASELINE` hoặc `FALLBACK_RULES_BASELINE`; khi `PREDICTIVE_ML` được duyệt sẽ bảo vệ
+    `TIER_0` ở đầu hàng đợi và sắp xếp hồ sơ non-TIER_0 theo điểm mô hình giảm dần.
     """
     decision = route_decision or resolve_serving_route()
-    ranked = build_queue(enquiries, now=now, exclude_closed=exclude_closed)
+    ranked = (queue_builder or build_queue)(enquiries, now=now, exclude_closed=exclude_closed)
+
+    if decision.active_mode == PREDICTIVE_SERVING_MODE:
+        effective_scores = (
+            model_scores_by_id if model_scores_by_id is not None else shadow_scores_by_id
+        )
+        finite_scores = _extract_finite_scores(effective_scores)
+        has_non_tier0_score = any(
+            (not item.get("tier0_bypass"))
+            and (str(item.get("enquiry_id") or "").strip() in finite_scores)
+            for item in ranked
+        )
+        if ranked and not has_non_tier0_score:
+            decision = ServingRouteDecision(
+                active_mode=FALLBACK_SERVING_MODE,
+                rules_only_enforced=True,
+                fallback_triggered=True,
+                fallback_reason="MODEL_SCORES_UNAVAILABLE",
+                model_version=decision.model_version,
+                shadow_enabled=decision.shadow_enabled,
+            )
+        else:
+            tier0_items = [item for item in ranked if item.get("tier0_bypass")]
+            standard_items = [item for item in ranked if not item.get("tier0_bypass")]
+
+            def _predictive_sort_key(item: dict[str, Any]) -> tuple[int, float, float, float, str]:
+                enq_id = str(item.get("enquiry_id") or "").strip()
+                has_score = enq_id in finite_scores
+                parsed_t0 = _parse_datetime(item.get("t0_time"))
+                t0_ts = parsed_t0.timestamp() if parsed_t0 is not None else float("inf")
+                return (
+                    0 if has_score else 1,
+                    -finite_scores[enq_id] if has_score else 0.0,
+                    -float(item.get("rules_score", 0.0)),
+                    t0_ts,
+                    enq_id,
+                )
+
+            standard_items.sort(key=_predictive_sort_key)
+            ranked = tier0_items + standard_items
+            for idx, item in enumerate(ranked, start=1):
+                enq_id = str(item.get("enquiry_id") or "").strip()
+                item["queue_rank"] = idx
+                item["final_rank"] = idx
+                item["model_score"] = finite_scores.get(enq_id)
+                item["score_mode"] = PREDICTIVE_SERVING_MODE
+                item["serving_mode"] = PREDICTIVE_SERVING_MODE
+                item["fallback_triggered"] = False
+                item["fallback_reason"] = None
+                if shadow_scores_by_id and decision.shadow_enabled and enq_id in shadow_scores_by_id:
+                    item["shadow_score_logged"] = float(shadow_scores_by_id[enq_id])
+            return {
+                "route": decision.to_dict(),
+                "items": ranked,
+            }
 
     for item in ranked:
         item["serving_mode"] = decision.active_mode

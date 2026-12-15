@@ -17,8 +17,10 @@ import unicodedata
 from src.config.vn_holidays import count_vn_business_days, is_vn_business_day
 from src.models.serving_router import (
     FALLBACK_SERVING_MODE as FALLBACK_MODE,
+    PREDICTIVE_SERVING_MODE,
     get_active_scoring_mode,
     resolve_serving_route,
+    route_queue_scoring,
 )
 from src.security.auth import filter_records_by_auth_scope
 from src.security.contact_restrictions import (
@@ -96,7 +98,7 @@ def strip_vietnamese_diacritics(text: str) -> str:
 _DB_WRITE_LOCK = threading.Lock()
 _WAL_INITIALIZED_DBS: set[str] = set()
 
-_SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, str, int, str, int], list[dict[str, Any]]] = {}
+_SNAPSHOT_RANK_CACHE: dict[tuple[str, int, int, str, int, str, int, str, str], list[dict[str, Any]]] = {}
 
 
 def _get_wal_mtime_ns(db_file: Path) -> int:
@@ -125,6 +127,42 @@ def _get_latest_drift_fallback_triggered(db_path: Path) -> bool:
         return False
 
 
+def _load_latest_model_scores(db_path: Path, model_version: str | None) -> dict[str, float]:
+    """Đọc điểm mô hình mới nhất mỗi enquiry_id cho đúng model_version từ shadow_score_logs (1 query)."""
+    if not db_path.exists() or not model_version or not str(model_version).strip():
+        return {}
+    ver = str(model_version).strip()
+    try:
+        with contextlib.closing(_connect_sqlite(db_path)) as conn:
+            rows = conn.execute(
+                """
+                SELECT enquiry_id, shadow_score
+                FROM shadow_score_logs
+                WHERE id IN (
+                    SELECT MAX(id)
+                    FROM shadow_score_logs
+                    WHERE model_version = ?
+                    GROUP BY enquiry_id
+                )
+                """,
+                (ver,),
+            ).fetchall()
+    except sqlite3.Error:
+        return {}
+
+    scores: dict[str, float] = {}
+    for enq_id, raw_score in rows:
+        if enq_id is None or raw_score is None:
+            continue
+        try:
+            val = float(raw_score)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(val):
+            scores[str(enq_id).strip()] = val
+    return scores
+
+
 def resolve_workspace_serving_route(
     db_path: Path,
     *,
@@ -132,8 +170,18 @@ def resolve_workspace_serving_route(
 ):
     """Định tuyến phục vụ kèm kiểm tra trạng thái batch FAILED_PARTIAL và drift fallback từ DB."""
     project_root = Path(__file__).resolve().parents[2]
-    gate_g1_path = project_root / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"
-    manifest_path = project_root / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"
+    gate_g1_path = Path(
+        os.getenv(
+            "GATE_G1_REPORT_PATH",
+            str(project_root / "artifacts" / "gate_g1" / "gate_g1_benchmark_report.json"),
+        )
+    )
+    manifest_path = Path(
+        os.getenv(
+            "MODEL_MANIFEST_PATH",
+            str(project_root / "artifacts" / "models" / "plpt-logreg-v1.0.0" / "manifest.json"),
+        )
+    )
     drift_fallback = _get_latest_drift_fallback_triggered(db_path)
 
     return resolve_serving_route(
@@ -260,10 +308,19 @@ def _ensure_operational_tables_unlocked(conn: sqlite3.Connection) -> None:
             capacity_exceeded_by INTEGER NOT NULL,
             status TEXT NOT NULL,
             selected_json TEXT NOT NULL,
+            scoring_mode TEXT,
+            model_version TEXT,
             created_at TEXT NOT NULL
         )
         """
     )
+    alloc_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(daily_queue_allocations)").fetchall()
+    }
+    if "scoring_mode" not in alloc_cols:
+        conn.execute("ALTER TABLE daily_queue_allocations ADD COLUMN scoring_mode TEXT")
+    if "model_version" not in alloc_cols:
+        conn.execute("ALTER TABLE daily_queue_allocations ADD COLUMN model_version TEXT")
     conn.commit()
 
 
@@ -691,6 +748,8 @@ def _get_or_create_daily_snapshot(
     capacity_k: int,
     overridden_enquiries: set[str],
     reviewed_enquiries: set[str],
+    scoring_mode: str = RULES_LABEL,
+    model_version: str | None = None,
 ) -> dict[str, Any]:
     candidate_by_id = {
         str(e.get("enquiry_id") or "").strip(): e
@@ -700,6 +759,7 @@ def _get_or_create_daily_snapshot(
         e for e in active_candidates
         if not (bool(e.get("tier0_bypass")) or bool(e.get("is_overdue_2bd")))
     ]
+    norm_model_ver = str(model_version or "")
 
     with _DB_WRITE_LOCK:
       with contextlib.closing(_connect_sqlite(db_path)) as conn:
@@ -712,7 +772,14 @@ def _get_or_create_daily_snapshot(
                 (business_date,),
             ).fetchone()
 
-            if existing is not None and int(existing["capacity_k"]) == capacity_k:
+            existing_mode = str(existing["scoring_mode"] or RULES_LABEL) if existing is not None else None
+            existing_ver = str(existing["model_version"] or "") if existing is not None else None
+            if (
+                existing is not None
+                and int(existing["capacity_k"]) == capacity_k
+                and existing_mode == scoring_mode
+                and existing_ver == norm_model_ver
+            ):
                 locked_selected_meta = json.loads(existing["selected_json"])
                 selected: list[dict[str, Any]] = []
                 for meta in locked_selected_meta:
@@ -778,7 +845,7 @@ def _get_or_create_daily_snapshot(
                     SET capacity_k = ?, mandatory_count = ?, discretionary_slots = ?,
                         ranked_slots = ?, exploration_slots = ?, exploration_seed = ?,
                         carry_in_tenths = ?, carry_out_tenths = ?, capacity_exceeded_by = ?,
-                        status = ?, selected_json = ?, created_at = ?
+                        status = ?, selected_json = ?, scoring_mode = ?, model_version = ?, created_at = ?
                     WHERE business_date = ?
                     """,
                     (
@@ -793,6 +860,8 @@ def _get_or_create_daily_snapshot(
                         alloc["capacity_exceeded_by"],
                         alloc["status"],
                         json.dumps(selected_meta),
+                        scoring_mode,
+                        norm_model_ver,
                         created_at,
                         business_date,
                     ),
@@ -804,8 +873,8 @@ def _get_or_create_daily_snapshot(
                         business_date, capacity_k, mandatory_count, discretionary_slots,
                         ranked_slots, exploration_slots, exploration_seed,
                         carry_in_tenths, carry_out_tenths, capacity_exceeded_by,
-                        status, selected_json, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        status, selected_json, scoring_mode, model_version, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         business_date,
@@ -820,6 +889,8 @@ def _get_or_create_daily_snapshot(
                         alloc["capacity_exceeded_by"],
                         alloc["status"],
                         json.dumps(selected_meta),
+                        scoring_mode,
+                        norm_model_ver,
                         created_at,
                     ),
                 )
@@ -963,12 +1034,30 @@ def build_workspace_queue_payload(
         len(unblocked_enquiries),
         cohort_id,
         k,
+        scoring_mode,
+        model_version or "",
     )
     is_scoped_pre = (auth_role in {"SALES_READER", "SUPERVISOR"}) and bool(auth_team_id or auth_assigned_accounts)
     if not is_scoped_pre and cache_key in _SNAPSHOT_RANK_CACHE:
         ranked = [dict(x) for x in _SNAPSHOT_RANK_CACHE[cache_key]]
+        if ranked and ranked[0].get("serving_mode"):
+            scoring_mode = str(ranked[0]["serving_mode"])
     else:
-        ranked = build_queue(unblocked_enquiries, now=now_vn, exclude_closed=True)
+        model_scores_by_id = (
+            _load_latest_model_scores(db_file, model_version)
+            if route_decision.active_mode == PREDICTIVE_SERVING_MODE
+            else None
+        )
+        routed = route_queue_scoring(
+            unblocked_enquiries,
+            now=now_vn,
+            exclude_closed=True,
+            route_decision=route_decision,
+            model_scores_by_id=model_scores_by_id,
+            queue_builder=build_queue,
+        )
+        scoring_mode = str(routed["route"]["active_mode"])
+        ranked = routed["items"]
         if not is_scoped_pre:
             if len(_SNAPSHOT_RANK_CACHE) > 32:
                 _SNAPSHOT_RANK_CACHE.clear()
@@ -1030,6 +1119,8 @@ def build_workspace_queue_payload(
             capacity_k=k,
             overridden_enquiries=overridden_enquiries,
             reviewed_enquiries=reviewed_enquiries,
+            scoring_mode=scoring_mode,
+            model_version=model_version,
         )
 
     allocated = alloc["selected"]
@@ -1280,6 +1371,7 @@ def _format_workspace_item(
         "contract_due_date": _format_contract_due_date(raw_row.get("contract_due_date")),
         "sla_due_timestamp": _format_sla_due_timestamp(raw_row.get("contract_due_date")),
         "rule_score": float(entry["rules_score"]),
+        "model_score": entry.get("model_score"),
         "is_urgent": bool(entry.get("tier0_bypass")),
         "is_overdue_2bd": bool(entry.get("is_overdue_2bd", False)),
         "allocation_type": entry.get("allocation_type", "TOP_RANKED"),

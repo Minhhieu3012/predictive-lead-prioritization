@@ -198,11 +198,22 @@ def decide_gate_g1(
     decision = "APPROVED_PREDICTIVE_ML" if all_passed else "FALLBACK_RULES_BASELINE"
     active_serving_mode = "PREDICTIVE_ML" if all_passed else "RULES_BASELINE"
 
+    baselines_comparison = benchmark_result.get("baselines_comparison")
+    stronger_baseline_name = benchmark_result.get("stronger_baseline_name")
+    if stronger_baseline_name is None and isinstance(baselines_comparison, dict):
+        stronger_baseline_name = baselines_comparison.get("stronger_baseline_name")
+    model_artifact_sha256 = (
+        train_manifest.get("model_artifact_sha256")
+        if isinstance(train_manifest, dict)
+        else None
+    )
+
     report = _sanitize_json_value(
         {
             "evaluation_version": "gate-g1-eval-v1.1.0",
             "data_origin": data_origin,
             "model_version": model_version,
+            "model_artifact_sha256": model_artifact_sha256,
             "capacity_k": benchmark_result.get("capacity_k"),
             "train_cohort_counts": normalized_train_counts,
             "cohort_counts": benchmark_result.get("cohort_counts"),
@@ -210,6 +221,8 @@ def decide_gate_g1(
             "score_coverage": benchmark_result.get("score_coverage"),
             "concentrated_missing_labels": benchmark_result.get("concentrated_missing_labels"),
             "sealed_cohort_fingerprint": benchmark_result.get("sealed_cohort_fingerprint"),
+            "stronger_baseline_name": stronger_baseline_name,
+            "baselines_comparison": baselines_comparison,
             "rules_baseline_metrics": benchmark_result.get("rules_baseline_metrics"),
             "candidate_model_metrics": benchmark_result.get("candidate_model_metrics"),
             "segment_breakdown": benchmark_result.get("segment_breakdown"),

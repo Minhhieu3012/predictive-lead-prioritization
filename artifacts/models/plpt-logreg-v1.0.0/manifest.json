@@ -33,6 +33,8 @@
   ],
   "feature_dictionary_hash": "sha256:36dcb7f630e034e296b268a9e50eb400",
   "preprocessor_hash": "sha256:0d948bdb6e1dab3bfd67e6d93dbf40c4",
+  "model_artifact_file": "model_artifact.json",
+  "model_artifact_sha256": "sha256:cebc9a2fbc8884e5869b75bddfad4dca38ef99c28c2cf41fed2fa2c4fe254113",
   "numerical_tolerance": 1e-06,
   "approval_status": "PENDING_GATE_G1_REVIEW",
   "serving_mode_locked": "RULES_BASELINE"

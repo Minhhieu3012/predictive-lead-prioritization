@@ -27,6 +27,9 @@ data/quarantine/quarantine_outcomes.csv
 *.csv
 *.xlsx
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 
 # Python
 __pycache__/

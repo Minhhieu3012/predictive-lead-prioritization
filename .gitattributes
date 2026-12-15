@@ -1,0 +1,2 @@
+# Lock SHA-256 verified ML artifacts to LF so Windows autocrlf checkout never alters raw bytes
+artifacts/models/**/model_artifact.json text eol=lf

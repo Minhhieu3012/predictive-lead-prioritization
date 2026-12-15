@@ -18,6 +18,39 @@
 3. **16:30 – 17:00 (Sao lưu xoay vòng 35 ngày):**
    - Administrator chạy `create_sqlite_backup("data/songnhat.db", "data/backups")` để tạo bản sao lưu WAL-safe kèm SHA-256 và tự động dọn bản quá `35 ngày` theo Annex C.
 
+### 1.1. Lịch chạy tự động hằng ngày ([`scripts/ops/run_daily_ops.py`](../../scripts/ops/run_daily_ops.py) — `OPS 06` / `OPS 07` / `OPS 08`)
+
+Để tự động hóa đồng bộ 3 tác vụ cuối ngày (sao lưu SQLite WAL-safe + dọn bản sao lưu quá `35 ngày`, chụp & lưu `daily_drift_snapshots`, và kiểm tra trạng thái cohort chín `60 ngày`), Administrator cấu hình lịch chạy lúc **`17:30` Thứ Hai – Thứ Sáu (giờ Việt Nam, `UTC+7`)**:
+
+- **Linux (`crontab -e`):**
+
+```cron
+CRON_TZ=Asia/Ho_Chi_Minh
+30 17 * * 1-5 cd /opt/songnhat-lead-prioritization && .venv/bin/python -m scripts.ops.run_daily_ops --db-path data/songnhat.db --backup-dir data/backups --output-json data/backups/daily_ops_latest.json >> data/backups/daily_ops.log 2>&1
+```
+
+- **Windows Task Scheduler (`schtasks` / PowerShell):**
+
+```powershell
+# Tạo tác vụ chạy 17:30 Thứ Hai–Thứ Sáu (chạy trong thư mục repo với .venv)
+$action = New-ScheduledTaskAction `
+  -Execute "C:\songnhat\predictive-lead-prioritization\.venv\Scripts\python.exe" `
+  -Argument "-m scripts.ops.run_daily_ops --db-path data\songnhat.db --backup-dir data\backups --output-json data\backups\daily_ops_latest.json" `
+  -WorkingDirectory "C:\songnhat\predictive-lead-prioritization"
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 17:30
+Register-ScheduledTask -TaskName "SongNhat-DailyOps-BackupAndDrift" -Action $action -Trigger $trigger -Description "OPS-06/07/08 daily SQLite backup (35d rotation) and drift snapshot"
+```
+
+*(Hoặc tạo nhanh bằng `schtasks`: `schtasks /Create /TN "SongNhat-DailyOps-BackupAndDrift" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 17:30 /TR "\"C:\songnhat\predictive-lead-prioritization\.venv\Scripts\python.exe\" -m scripts.ops.run_daily_ops --db-path data\songnhat.db --backup-dir data\backups --output-json data\backups\daily_ops_latest.json"`.)*
+
+- **Kiểm tra nhật ký & Xử lý cảnh báo Drift (không tự động retrain):**
+  1. Xác nhận mã thoát bằng `0` và tệp `daily_ops_latest.json` cập nhật đúng ngày, `backup.sha256` khác rỗng, `auto_retrain_enabled = false` và `mature_cohort_assessment.auto_retrain_allowed = false`.
+  2. Nếu `drift_snapshot.investigation_triggered = true` (tỷ lệ thiếu dữ liệu tăng **`>= +10 pp`**, độ bao phủ **`< 90% coverage`**, khối lượng ngày bằng `0`, hoặc lệch kênh `CHANNEL_MIX_SHIFT >= 10 pp`):
+     - **Tuyệt đối không tự động huấn luyện lại mô hình** (`auto_retrain_enabled = false`).
+     - `DATA_STEWARD` kiểm tra tệp CSV nguồn và hàng đợi `Quarantine`; ghi nhận bối cảnh mùa vụ/kênh qua `POST /api/v1/monitoring/context-notes` nếu biến động có nguyên nhân nghiệp vụ.
+     - `MODEL_REVIEWER` rà soát cảnh báo trong `drift_investigation_alerts`; nếu chất lượng đầu vào suy giảm kéo dài, kích hoạt chuyển về `RULES_BASELINE` qua `POST /api/v1/shadow/fallback` (Mục 2).
+     - Chỉ đánh giá trôi dạt chất lượng xếp hạng sau khi cohort đủ `60 ngày` dương lịch (`mature_cohort_assessment.ranking_drift_assessable = true`).
+
 ---
 
 ## 2. Quy trình Rollback & Ứng phó sự cố 4 giờ (`SEC 08`)

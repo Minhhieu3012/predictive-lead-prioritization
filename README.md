@@ -4,10 +4,10 @@
 
 Hệ thống hỗ trợ điều phối và xếp hạng ưu tiên yêu cầu hỏi mua hàng B2B (động cơ điện, biến tần, hộp số) cho doanh nghiệp **Song Nhật** (`songnhat.com.vn`), thiết kế theo chuẩn **Production ML / MLOps có quản trị rủi ro (Rules-First Baseline + Conditional Predictive ML sau Gate G1)** đối chiếu toàn bộ 14 phần và Phụ lục A–G của RFP SongNhat.
 
-- **Phiên bản bàn giao:** `v1.0.0-handover` · **Jira Workspace:** [PLPT Backlog](https://mjnkhieu3012.atlassian.net/jira/software/projects/PLPT/boards/34/backlog)
-- **Ngôn ngữ & Stack lõi (`0 VND` license):** Python 3.11+, FastAPI, Pandas, NumPy, SciPy, SQLite WAL (`data/songnhat.db`), Vanilla HTML/JS Workspace, Pytest (`126/126` tests + `40/40` Control Fixtures).
-- **Trạng thái phát hành hiện hành:** Khóa cứng **`FALLBACK_RULES_BASELINE` (`RULES_BASELINE`)** trên tập dữ liệu `SYNTHETIC_ONLY`; nhánh `PREDICTIVE_ML` chỉ mở sau khi đạt đủ Gate G0–G2 trên dữ liệu địa phương được phép của SongNhat (`Part 2`, `Part 8`, `Part 13`).
-- **Tổng mục lục hồ sơ RFP:** [`docs/README.md`](docs/README.md) · **Ma trận tuân thủ 56/56 mã RFP:** [`docs/governance/rfp_requirement_compliance_matrix.md`](docs/governance/rfp_requirement_compliance_matrix.md)
+- **Phiên bản bàn giao:** `v1.0.0-handover` (+ nâng cấp kiểm soát kỹ thuật Đợt 1–4) · **Jira Workspace:** [PLPT Backlog](https://mjnkhieu3012.atlassian.net/jira/software/projects/PLPT/boards/34/backlog)
+- **Ngôn ngữ & Stack lõi (`0 VND` license):** Python 3.11+, FastAPI, Pandas, NumPy, SciPy, SQLite WAL (`data/songnhat.db`), Vanilla HTML/JS Workspace, Pytest (`201` bài test tự động + `40/40` Control Fixtures).
+- **Trạng thái phát hành & Giới hạn (`SYNTHETIC_ONLY`):** Toàn bộ kiểm thử hiện chạy trên tập giả lập **`SYNTHETIC_ONLY`** và khóa cứng **`FALLBACK_RULES_BASELINE` (`RULES_BASELINE`)**; **chưa** thay thế nghiệm thu trên dữ liệu CRM thật của SongNhat. Chuyển sang vận hành thật & mở `PREDICTIVE_ML` yêu cầu hoàn tất lần lượt Gate `G0`–`G4` (dữ liệu thật chín 60 ngày `>= 1.000/200`, Pilot 20 ngày làm việc thật kèm `baseline_on_time_rate`, đào tạo 20 nhân sự, phê duyệt pháp lý VN & hạ tầng Cloud VN/Subprocessor có chữ ký SongNhat — chi tiết tại [`docs/governance/gate_g1_g3_operational_limitations.md`](docs/governance/gate_g1_g3_operational_limitations.md)).
+- **Tổng mục lục hồ sơ RFP:** [`docs/README.md`](docs/README.md) · **Ma trận tuân thủ 62 hạng mục (57 mã yêu cầu/gói công việc gồm `WP 01–06` + 5 cổng `G0–G4`):** [`docs/governance/rfp_requirement_compliance_matrix.md`](docs/governance/rfp_requirement_compliance_matrix.md) · **Đối chiếu 22 Story Jira:** [`docs/governance/jira_22_stories_reconciliation.md`](docs/governance/jira_22_stories_reconciliation.md)
 
 ---
 
@@ -20,26 +20,26 @@ Hệ thống hỗ trợ điều phối và xếp hạng ưu tiên yêu cầu h�
                │
                ▼
   [2. Ingest, Quarantine & Dedup] (src/ingest/)
-   ├── csv_validator.py       -> Kiểm tra schema, chặn bản ghi trễ (DAT 07), tách data/quarantine/
-   ├── deduplicator.py        -> Gộp trùng (account_key, product_family) -> clean_enquiries & merge_audit_log
+   ├── csv_validator.py       -> Kiểm tra schema/manifest/watermark, cưỡng chế Rubric 3/3 + 60d trên CSV ingest, tách data/quarantine/
+   ├── deduplicator.py        -> Gộp trùng (account_key, product_family) + lưu bền vững quyết định Data Steward -> clean_enquiries & merge_audit_log
    └── outcome_maturity.py    -> Nhãn chín 60 ngày, đóng sớm/mở lại & hiệu chỉnh có phiên bản (DAT 03–05)
                │
        ┌───────┴───────────────────────────────────────────┐
        ▼                                                   ▼
   [3A. Production Path — RULES-FIRST (Mặc định)]      [3B. Conditional ML Track (Chỉ mở sau Gate G1)]
    ├── src/rules/rules_engine.py (RULE_VERSION)        ├── src/features/pre_t0_store.py (chống rò rỉ hậu t0)
-   ├── src/services/queue_service.py                   ├── src/models/train_candidates.py (LogReg / Tree, 1000/200)
+   ├── src/services/queue_service.py                   ├── src/models/train_candidates.py (LogReg/Tree, lọc recorded_at/event_time <= cutoff, model_artifact.json + SHA-256)
    │    • Công suất K + 10% Exploration (carry)        ├── src/models/explainer.py (Top-3 yếu tố phi nhân quả)
-   │    • Quá hạn 2BD (vn_holidays.py)                 ├── src/evaluation/ (Temporal Benchmark, Dual Bootstrap, G1)
+   │    • Quá hạn 2BD toàn cohort + ánh xạ owner thực  ├── src/evaluation/ (Dual-Baseline Gate G1: CURRENT_LAWFUL_FIFO vs RULES_BASELINE, Dual Bootstrap)
    │    • Khóa dữ liệu cũ > 24h (HOLD_STALE_DATA)      └── src/models/shadow_runner.py (SHADOW_ONLY, chặn FAILED_PARTIAL)
-   └── src/models/serving_router.py ◄──────────────────────┘ (Khóa cứng FALLBACK_RULES_BASELINE khi SYNTHETIC / drift / lỗi)
+   └── src/models/serving_router.py ◄──────────────────────┘ (Hỗ trợ live PREDICTIVE_ML sau khi duyệt & xác minh SHA-256; khóa FALLBACK_RULES_BASELINE khi SYNTHETIC/drift/lỗi)
                │
                ▼
-  [4. Authorized Staff Workspace & Governance] (src/api/, src/security/, frontend/)
-   ├── RBAC 5 vai trò (SEC 01) + Tối đa 5 phiên đồng thời (HTTP 429) + Chặn Direct URL/Stale (HTTP 401)
-   ├── Chặn khẩn cấp cục bộ (USR 07 / OPS 05) + Khóa sự cố 4 giờ (SEC 08) + Nhắc quyền liên hệ gốc CRM (Part 5)
-   ├── Giám sát hằng ngày (OPS 06: +10pp missingness, <90% coverage, biến động mùa vụ/kênh, cấm auto-retrain)
-   └── Rà soát proxy SEC 05 + Pilot 20BD (PLPT-57) + Sao lưu/Replay 35 ngày (OPS 07) + Portable Exit (OPS 08)
+  [4. Authorized Staff Workspace & Governance] (src/api/, src/security/, frontend/, scripts/ops/)
+   ├── RBAC 5 vai trò (SEC 01) + Tối đa 5 phiên (HTTP 429) + Tách 4 hành động Workspace + Xuất hàng đợi phân quyền (GET /api/v1/workspace/export)
+   ├── Sidecar Restriction Journal (restriction_journal.py) + Chặn khẩn cấp (USR 07 / OPS 05) + Khóa sự cố 4 giờ (SEC 08) + Nhắc quyền liên hệ gốc CRM
+   ├── Điều phối hằng ngày (scripts/ops/run_daily_ops.py) + Giám sát OPS 06 (+10pp missingness, <90% coverage, mùa vụ/kênh, cấm auto-retrain)
+   └── Rà soát proxy SEC 05 + Pilot 20BD theo account_key (PLPT-57) + Sao lưu/Replay 35 ngày (OPS 07) + Portable Exit (OPS 08)
 ```
 
 > **Nguyên tắc bất biến (Part 6 & Annex A):** Production scoring **tuyệt đối không** đọc bảng `raw_outcomes` làm đặc trưng; thứ hạng ưu tiên là tương quan thẩm định lịch sử, **không** phải xác suất thắng đơn nhân quả và **không** tự động liên hệ, báo giá hay thay đổi CRM gốc.
@@ -67,7 +67,8 @@ predictive-lead-prioritization/
 │   │   └── incident_drill_report.md
 │   ├── models/
 │   │   └── plpt-logreg-v1.0.0/
-│   │       └── manifest.json               # Manifest ứng viên ML (serving_mode_locked: RULES_BASELINE)
+│   │       ├── manifest.json               # Manifest ứng viên ML (kèm SHA-256 artifact, serving_mode_locked: RULES_BASELINE)
+│   │       └── model_artifact.json         # Tạo tác trọng số mô hình kiểm chứng được cho live PREDICTIVE_ML sau Gate G1
 │   └── reference/
 │       └── drift_reference_baseline.json   # Chuẩn đối chiếu drift hằng ngày (PLPT-58 / OPS-06)
 ├── data/                                   # Dữ liệu cục bộ/vận hành (chỉ commit .gitkeep; mọi CSV/DB bị .gitignore)
@@ -87,9 +88,10 @@ predictive-lead-prioritization/
 │   ├── specs/                              # Quyết định kỹ thuật & đặc tả thiết kế
 │   │   ├── PO-Decisions-Daily-Lead-Workspace.md
 │   │   └── ML-Pre-T0-Feature-Store-Decisions.md
-│   ├── governance/                         # Hồ sơ tuân thủ RFP, pháp lý VN, Gate G1–G4 & giới hạn vận hành
+│   ├── governance/                         # Hồ sơ tuân thủ RFP (62 hạng mục), pháp lý VN, đối chiếu 22 Story Jira & Gate G1–G4
 │   │   ├── README.md
 │   │   ├── rfp_requirement_compliance_matrix.md
+│   │   ├── jira_22_stories_reconciliation.md
 │   │   ├── vietnam_compliance_and_subprocessor_dossier.md
 │   │   ├── pilot_evidence_and_gate_g3_g4_dossier.md
 │   │   ├── gate_g1_g3_operational_limitations.md
@@ -117,7 +119,8 @@ predictive-lead-prioritization/
 │   │   ├── run_gate_g1_eval.py
 │   │   └── generate_gate_g3_dossier.py
 │   └── ops/                                # Tiện ích vận hành
-│       └── seed_pilot_accounts.py          # Nạp idempotent danh bạ 20 tài khoản từ pilot_20_accounts_directory.json
+│       ├── seed_pilot_accounts.py          # Nạp idempotent danh bạ 20 tài khoản từ pilot_20_accounts_directory.json
+│       └── run_daily_ops.py                # Tác vụ vận hành hằng ngày (backup 35d -> drift snapshot -> kiểm tra cohort chín 60d)
 ├── src/
 │   ├── api/                                # FastAPI routers (REST API & static Frontend)
 │   │   ├── main.py                         # Auth/RBAC, Workspace, Monitoring, Incident 4h, Recovery, Portable Exit
@@ -148,21 +151,23 @@ predictive-lead-prioritization/
 │   │   └── queue_service.py                # Công suất K, 10% exploration carry, overdue 2BD, phân trang & telemetry
 │   ├── security/                           # Bảo mật & quản trị truy cập (SEC 01–08)
 │   │   ├── auth.py                         # Token ký HMAC, 5 vai trò RBAC, tối đa 5 phiên đồng thời, scope fail-closed
-│   │   ├── rbac.py                         # Ma trận quyền (explanations:read, training_data:read, audit:export, exit)
-│   │   └── incident_hold.py                # Chặn khẩn cấp cục bộ (USR 07) & diễn tập/khóa sự cố 4 giờ (SEC 08)
+│   │   ├── rbac.py                         # Ma trận quyền (explanations:read, workspace:export, training_data:read, audit:export, exit)
+│   │   ├── incident_hold.py                # Chặn khẩn cấp cục bộ (USR 07) & diễn tập/khóa sự cố 4 giờ (SEC 08)
+│   │   ├── restriction_journal.py          # Sidecar restriction journal bền vững phục vụ replay block/delete khi restore
+│   │   └── contact_restrictions.py         # Bộ lọc thống nhất hồ sơ/tài khoản bị chặn trên hàng đợi & gói thoát
 │   ├── monitoring/                         # Giám sát vận hành & rà soát proxy (OPS 06 & SEC 05)
 │   │   ├── drift_monitor.py                # +10pp missingness, <90% coverage, CHANNEL_MIX_SHIFT, context notes, cấm auto-retrain
 │   │   └── sec05_proxy_review.py           # Rà soát 6 nhóm proxy SEC 05 + bảng lý giải đặc trưng (13 retained / 7 excluded)
 │   ├── pilot/
-│   │   └── pilot_tracker.py                # Phân bổ cấp tài khoản & đo lường công sức thí điểm 20 ngày làm việc
+│   │   └── pilot_tracker.py                # Phân bổ cố định theo account_key (0 xung đột) & tự động đo công sức Pilot 20BD
 │   └── ops/
-│       ├── backup_restore.py               # SLA 99.5%, RTO 4h, RPO 24h, sao lưu 35d, khóa 503 & replay chặn/xóa
-│       └── portable_exit.py                # Xuất 9 bảng UTF-8 CSV/JSON + SHA-256 & neutral reader stdlib-only
-├── tests/                                  # 126 bài pytest tự động + 40/40 Control Fixtures
-│   ├── core_pipeline/                      # Pipeline sync, dedup, outcome_maturity (DAT 05), rules, emergency block, S2 UI
-│   ├── workspace_pilot/                    # Workspace K/10%/2BD/pagination, p95 <= 3.0s (60 & 1.000 rows), Pilot 20BD
-│   ├── ml_shadow/                          # Pre-t0, Gate G1 (1b & 2a–2g), Shadow/Fallback, OPS 02 5.000-row SLA, S3 UI
-│   ├── security_ops/                       # RBAC 5 roles, Incident 4h, Drift/OPS 06, SEC 05, Backup 35d, Exit, Dossier, S4/S5 UI
+│       ├── backup_restore.py               # SLA 99.5%, RTO 4h, RPO 24h, sao lưu 35d, khóa 503 & replay sidecar journal
+│       └── portable_exit.py                # Xuất 9 bảng UTF-8 CSV/JSON (lọc bỏ hồ sơ bị chặn) + SHA-256 & neutral reader stdlib
+├── tests/                                  # 201 bài pytest tự động + 40/40 Control Fixtures
+│   ├── core_pipeline/                      # Pipeline sync, rubric CSV ingest, dedup + steward decisions, outcome_maturity, rules, block, S2 UI
+│   ├── workspace_pilot/                    # Workspace actions/export, frontend phase 2, K/10%/2BD/pagination, p95 <= 3.0s, Pilot account-level 20BD
+│   ├── ml_shadow/                          # Pre-t0, cutoff observability & model_artifact SHA-256, dual-baseline Gate G1, live PREDICTIVE_ML, Shadow/Fallback, OPS 02
+│   ├── security_ops/                       # RBAC 5 roles, Incident 4h, Drift/OPS 06, SEC 05, Backup 35d + replay, Exit, Dossier, Governance 62-item/Jira docs, S4/S5 UI
 │   └── control_fixtures/                   # Bộ 40 Control Fixtures (VN 02) & CF-09 Steward Dedup
 ├── .github/workflows/
 │   └── ci-gates-verification.yml           # CI 4 jobs song song (G0–G4 & gitleaks) trên main & integration
@@ -178,17 +183,18 @@ predictive-lead-prioritization/
 
 ## 3. Quy ước dữ liệu & Các chốt kiểm soát khóa cứng
 
-1. **Chuẩn 2 file CSV & Tường lửa PII (`DAT 01–07`, `SEC 02`):**
-   - `enquiries_snapshot.csv` gồm **22 cột** (UTF-8, chuẩn tên cột `contract_due_date`). Khi nạp SQLite, hệ thống tự loại bỏ 3 cột `*_DO_NOT_USE` (PII & trường hậu `t0`), còn lại **19 cột** sạch; bản ghi trễ (`extraction_time` cũ hơn) bị từ chối ghi đè trạng thái mới hơn (`DAT 07`).
-   - `outcome_events.csv` gồm **14 cột** (`POSITIVE` / `NEGATIVE` / `Unknown`), tách biệt khỏi production scoring (`Part 6`), hỗ trợ đóng sớm (`withdrawn`/`invalid`), mở lại cùng nhu cầu và hiệu chỉnh nhãn có phiên bản (`outcome_label_revisions`).
-2. **Khử trùng lặp & Hàng đợi Rules-First (`PLPT-15`, `PLPT-16`, `MOD 06–07`, `USR 01–07`):**
-   - Gộp trùng đa kênh theo `(account_key, product_family)`, giữ `t0_time` sớm nhất và ghi `merge_audit_log` + `steward_review_queue`.
+1. **Chuẩn 2 file CSV, Rubric 60d trên Ingest & Tường lửa PII (`DAT 01–07`, `SEC 02`):**
+   - `enquiries_snapshot.csv` gồm **22 cột** (UTF-8, chuẩn tên cột `contract_due_date`). Khi nạp SQLite, hệ thống kiểm tra manifest/watermark nguồn, tự loại bỏ 3 cột `*_DO_NOT_USE` (PII & trường hậu `t0`), còn lại **19 cột** sạch; bản ghi trễ (`extraction_time` cũ hơn) bị từ chối ghi đè trạng thái mới hơn (`DAT 07`).
+   - `outcome_events.csv` gồm **14 cột** (`POSITIVE` / `NEGATIVE` / `Unknown`), tách biệt khỏi production scoring (`Part 6`), **cưỡng chế trực tiếp Rubric 3/3 + cửa sổ 60 ngày ngay trên luồng CSV ingest** (`csv_validator.py`), hỗ trợ đóng sớm (`withdrawn`/`invalid`), mở lại cùng nhu cầu và hiệu chỉnh nhãn có phiên bản (`outcome_label_revisions`).
+2. **Khử trùng lặp, Steward Decisions & Hàng đợi Workspace (`PLPT-15`, `PLPT-16`, `MOD 06–07`, `USR 01–07`):**
+   - Gộp trùng đa kênh theo `(account_key, product_family)`, giữ `t0_time` sớm nhất, ghi `merge_audit_log` + `steward_review_queue` và **lưu bền vững quyết định duyệt gộp/tách của Data Steward** không bị ghi đè khi chạy lại deduplicator.
    - **Tier 0 (Khẩn cấp):** `is_urgent_replacement = 'Urgent'` hoặc `contract_due_date` trong `0–7` ngày kể từ `t0_time` luôn được bảo toàn, tuyệt đối không ngẫu nhiên hóa.
-   - **Phân bổ công suất `K`:** Giữ **10%** slot tùy chọn cho khám phá ngẫu nhiên (*fractional carry*), cảnh báo quá hạn **2 ngày làm việc VN (`is_overdue_2bd`)**, hiển thị đủ `rule_version`/`model_version`, `source_cutoff`, `scoring_mode`, top-3 `contributing_factors` kèm `permitted_value` & timestamp nguồn, đếm `Unscored`/`Quarantine`, phân trang cho cohort lớn và nhắc kiểm tra quyền liên hệ gốc trên CRM (`Part 5`).
-3. **An toàn vận hành, Bảo mật & Thoát hệ thống (`SEC 01–08`, `OPS 02–08`):**
-   - **Khóa dữ liệu cũ & Chặn khẩn cấp:** `HOLD_STALE_DATA` (`> 24h`) và chặn khẩn cấp cục bộ (`POST /api/v1/workspace/block`) kèm thông báo giới hạn độ trễ CRM / dữ liệu đã sao chép (`USR 07`, `OPS 05`).
-   - **RBAC 5 vai trò & Sự cố 4 giờ:** Chặn Direct URL / phiên hết hạn (`HTTP 401`), khóa phân quyền trên giải thích, xuất dữ liệu, tập huấn luyện và nhật ký (`HTTP 403`), tối đa 5 phiên đồng thời (`HTTP 429`), khóa sự cố 4 giờ (`SEC 08`).
-   - **Giám sát, Sao lưu & Rời bỏ:** Cảnh báo missingness `+10pp`, coverage `< 90%`, `CHANNEL_MIX_SHIFT >= 10pp`, ghi chú mùa vụ/kênh (`OPS 06`, khóa cứng `auto_retrain_enabled = false`); mục tiêu sẵn sàng **99.5%**, `RTO <= 4h`, `RPO <= 24h`, backup **35 ngày** kèm khóa `HTTP 503` & replay `blocked_accounts` + `deletion_withdrawal_logs` (`OPS 07`), và xuất gói thoát trung lập UTF-8 kiểm chứng bằng stdlib (`OPS 08`).
+   - **Phân bổ công suất `K`, Tách hành động & Xuất phân quyền:** Giữ **10%** slot tùy chọn cho khám phá ngẫu nhiên (*fractional carry*), cảnh báo quá hạn **2 ngày làm việc VN (`overdue_2bd_items` toàn cohort)**, ánh xạ `owner` thực, **tách 4 hành động nhân viên (`ACCEPT_PRIORITY`, `OVERRIDE_PRIORITY`, `MARK_CONTACTED`, `COMPLETE_REVIEW`) kèm tự động ghi telemetry Pilot theo `account_key`**, hỗ trợ xuất hàng đợi phân quyền (`GET /api/v1/workspace/export`), hiển thị đủ `rule_version`/`model_version`, `source_cutoff`, `scoring_mode`, top-3 `contributing_factors` kèm `permitted_value` & timestamp nguồn, đếm `Unscored`/`Quarantine`, phân trang và nhắc kiểm tra quyền liên hệ gốc trên CRM (`Part 5`).
+3. **Đánh giá Gate G1 Hai Mốc chuẩn, Bảo mật & Vận hành (`MOD 03/08`, `SEC 01–08`, `OPS 02–08`):**
+   - **ML có điều kiện & Gate G1:** Lọc nghiêm ngặt `recorded_at`/`event_time <= cutoff`, lưu tạo tác [`model_artifact.json`](artifacts/models/plpt-logreg-v1.0.0/model_artifact.json) + kiểm chứng SHA-256 với `manifest.json`, đối chiếu đồng thời 2 mốc chuẩn **`CURRENT_LAWFUL_FIFO` vs `RULES_BASELINE`** và chỉ bật live `PREDICTIVE_ML` ordering khi đạt đủ Gate G1 trên dữ liệu thật (hiện khóa cứng `FALLBACK_RULES_BASELINE` trên `SYNTHETIC_ONLY`).
+   - **Khóa dữ liệu cũ, Sidecar Journal & Chặn khẩn cấp:** `HOLD_STALE_DATA` (`> 24h`) và chặn khẩn cấp cục bộ (`POST /api/v1/workspace/block`) ghi bền vững vào sidecar restriction journal (`restriction_journal.py`) kèm thông báo giới hạn độ trễ CRM / dữ liệu đã sao chép (`USR 07`, `OPS 05`).
+   - **RBAC 5 vai trò & Sự cố 4 giờ:** Chặn Direct URL / phiên hết hạn (`HTTP 401`), khóa phân quyền trên giải thích, xuất dữ liệu (`GET /api/v1/workspace/export`), tập huấn luyện và nhật ký (`HTTP 403`), tối đa 5 phiên đồng thời (`HTTP 429`), khóa sự cố 4 giờ (`SEC 08`).
+   - **Điều phối hằng ngày, Giám sát, Sao lưu & Rời bỏ:** Tự động hóa chuỗi vận hành hằng ngày qua `scripts/ops/run_daily_ops.py`; cảnh báo missingness `+10pp`, coverage `< 90%`, `CHANNEL_MIX_SHIFT >= 10pp`, ghi chú mùa vụ/kênh (`OPS 06`, khóa cứng `auto_retrain_enabled = false`); mục tiêu sẵn sàng **99.5%**, `RTO <= 4h`, `RPO <= 24h`, backup **35 ngày** kèm khóa `HTTP 503` & replay sidecar journal (`OPS 07`), xuất gói thoát trung lập UTF-8 đã lọc hồ sơ bị chặn (`OPS 08`), và theo dõi nhãn chín **60 ngày dương lịch kể từ `last_enrolled_enquiry_t0` + thời gian đối soát** ([`60_day_outcome_followup_plan.md`](docs/governance/60_day_outcome_followup_plan.md)).
 
 ---
 
@@ -215,7 +221,7 @@ python scripts/audit/us_03_check.py
 python scripts/audit/run_control_fixtures.py
 python scripts/audit/generate_gate_g3_dossier.py
 
-# 5. Chạy toàn bộ bộ kiểm thử tự động (126 tests + 40/40 Control Fixtures)
+# 5. Chạy toàn bộ bộ kiểm thử tự động (201 tests + 40/40 Control Fixtures trên dữ liệu SYNTHETIC_ONLY)
 python -m pytest -q
 
 # 6. Khởi động FastAPI server & giao diện Sales Workspace

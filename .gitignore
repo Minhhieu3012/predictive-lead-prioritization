@@ -18,6 +18,8 @@ data/quarantine/*
 !data/quarantine/.gitkeep
 data/backups/*
 !data/backups/.gitkeep
+artifacts/handover/portable_exit_bundle/*
+!artifacts/handover/portable_exit_bundle/README.md
 data/private/
 data/songnhat.db
 data/quarantine/quarantine_rows.csv

@@ -35,7 +35,14 @@ from src.monitoring.drift_monitor import (
     persist_daily_drift_snapshot,
     record_seasonality_channel_note,
 )
-from src.pilot.pilot_tracker import assign_or_get_pilot_treatment, log_pilot_effort_session, record_exposure_log, summarize_pilot_20bd
+from src.pilot.pilot_tracker import (
+    assign_or_get_pilot_treatment,
+    compute_due_on_time_counts,
+    log_pilot_effort_session,
+    record_exposure_log,
+    record_exposure_logs_batch,
+    summarize_pilot_20bd,
+)
 from src.models.shadow_runner import ensure_batch_run_table, ensure_shadow_score_table
 from src.security.auth import (
     DEFAULT_SESSION_STORE,
@@ -508,6 +515,131 @@ def get_workspace_queue(
         raise HTTPException(status_code=503, detail=str(error))
     except sqlite3.Error as error:
         raise HTTPException(status_code=500, detail=f"Database error: {error}")
+
+
+@app.get("/api/v1/workspace/export")
+def export_workspace_queue(
+    format: str = Query(default="csv", pattern="^(csv|json)$"),
+    view: str = Query(default="active", pattern="^(active|unscored)$"),
+    include_overflow: bool = Query(default=False),
+    q: str | None = Query(default=None),
+    auth: AuthContext | None = Depends(
+        require_roles({"SALES_READER", "SUPERVISOR", "ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+):
+    """USR 05/07 & SEC 01: Xuất hàng đợi tác nghiệp CSV/JSON theo scope, chặn stale/restore, kiểm tra chặn lần cuối & ghi audit."""
+    _assert_not_restoring()
+    if auth is not None and not has_permission(auth.role, "workspace:export"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Vai trò {auth.role} không có quyền workspace:export.",
+        )
+
+    try:
+        payload = build_workspace_queue_payload(
+            view=view,
+            page=1,
+            limit=100_000,
+            query_text=q,
+            include_overflow=include_overflow,
+            auth_role=auth.role if auth else None,
+            auth_team_id=auth.team_id if auth else None,
+            auth_assigned_accounts=auth.assigned_accounts if auth else (),
+        )
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+    except sqlite3.Error as error:
+        raise HTTPException(status_code=500, detail=f"Database error: {error}")
+
+    if payload.get("locked") or payload.get("status") == STALE_STATUS:
+        raise HTTPException(
+            status_code=503,
+            detail=payload.get("warning") or f"{STALE_STATUS}: Không thể xuất hàng đợi khi dữ liệu cũ hoặc đang khóa sự cố.",
+        )
+
+    db_path = get_db_path()
+    # Kiểm tra cuối lệnh chặn ngay trước khi kết xuất file
+    latest_restrictions = get_current_contact_restrictions(db_path)
+    export_items = remove_contact_restricted(list(payload.get("items") or []), latest_restrictions)
+    _assert_not_restoring()
+
+    actor = auth.user_id if auth else "PO_OPERATOR"
+    record_security_audit_log(
+        db_path,
+        event_type="WORKSPACE_QUEUE_EXPORT",
+        user_id=actor,
+        role=auth.role if auth else None,
+        endpoint="/api/v1/workspace/export",
+        status_code=200,
+        detail=f"format={format} view={view} include_overflow={include_overflow} count={len(export_items)}",
+    )
+
+    cohort_id = str(payload.get("cohort_id") or datetime.now(VN_TZ).date().isoformat())
+    if format == "csv":
+        fieldnames = [
+            "final_work_order",
+            "model_rank",
+            "enquiry_id",
+            "account_key",
+            "owner",
+            "product_family",
+            "spec_completeness",
+            "rule_score",
+            "allocation_type",
+            "is_urgent",
+            "is_overdue_2bd",
+            "rules_override",
+            "contract_due_date",
+            "sla_due_timestamp",
+            "t0_time",
+            "scoring_mode",
+            "rule_version",
+            "model_version",
+            "source_cutoff",
+            "cohort_id",
+        ]
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in export_items:
+            writer.writerow({k: row.get(k, "") for k in fieldnames})
+        csv_text = buf.getvalue()
+        digest = hashlib.sha256(csv_text.encode("utf-8")).hexdigest()
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "X-Content-SHA256": digest,
+                "Content-Disposition": f'attachment; filename="workspace_queue_{view}_{cohort_id}.csv"',
+            },
+        )
+
+    exported_at = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    body_text = json.dumps(
+        {
+            "exported_at": exported_at,
+            "format": "json",
+            "view": view,
+            "cohort_id": cohort_id,
+            "scoring_mode": payload.get("scoring_mode"),
+            "rule_version": payload.get("rule_version"),
+            "model_version": payload.get("model_version"),
+            "source_cutoff": payload.get("source_cutoff"),
+            "total": len(export_items),
+            "items": export_items,
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+    digest = hashlib.sha256(body_text.encode("utf-8")).hexdigest()
+    return Response(
+        content=body_text,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "X-Content-SHA256": digest,
+            "Content-Disposition": f'attachment; filename="workspace_queue_{view}_{cohort_id}.json"',
+        },
+    )
 
 
 @app.post("/api/v1/workspace/review")
@@ -1006,6 +1138,33 @@ def post_admin_accounts(
 # PLPT-68: Pilot Effort & Telemetry Endpoints (20 Business Days)
 # ============================================================================
 
+def _lookup_enquiry_due_date_raw(db_path: Path, enquiry_id: str) -> str | None:
+    if not enquiry_id or not db_path.exists():
+        return None
+    with contextlib.closing(sqlite3.connect(str(db_path), timeout=30.0)) as conn:
+        for table in ("clean_enquiries", "raw_enquiries"):
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
+            ).fetchone()
+            if not has_tbl:
+                continue
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            due_cols = [c for c in ("current_due_date", "contract_due_date") if c in cols]
+            if not due_cols:
+                continue
+            row = conn.execute(
+                f"SELECT {', '.join(due_cols)} FROM {table} WHERE enquiry_id = ? LIMIT 1",
+                (enquiry_id,),
+            ).fetchone()
+            if row is not None:
+                for val in row:
+                    if val is not None and str(val).strip() != "":
+                        return str(val).strip()
+                return None
+    return None
+
+
 @app.post("/pilot/effort")
 @app.post("/api/v1/pilot/effort")
 def post_pilot_effort(
@@ -1014,13 +1173,14 @@ def post_pilot_effort(
         require_roles({"SALES_READER", "SUPERVISOR", "ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
     ),
 ) -> dict[str, Any]:
-    """PLPT-68: Ghi nhận công sức phân loại, triage_duration_seconds, phân bổ pilot_assignments và exposure_logs."""
+    """PLPT-68: Ghi nhận công sức phân loại, tự tính due_on_time từ hạn hợp đồng nếu không truyền due_total, phân bổ pilot_assignments và exposure_logs."""
     db_path = get_db_path()
     staff_id = str(payload.get("staff_id") or (auth.user_id if auth else "sales_staff")).strip()
     business_date = str(payload.get("business_date") or datetime.now(VN_TZ).date().isoformat()).strip()
     account_key = str(payload.get("account_key") or "").strip()
     project_ref_code = str(payload.get("project_ref_code") or "").strip()
     treatment_arm = str(payload.get("treatment_arm") or "").strip().upper()
+    enquiry_id = str(payload.get("enquiry_id") or "").strip()
 
     if (account_key or project_ref_code) and not treatment_arm:
         assign_res = assign_or_get_pilot_treatment(
@@ -1033,6 +1193,16 @@ def post_pilot_effort(
         treatment_arm = "RULES_CONTROL"
 
     try:
+        if payload.get("due_total") is not None:
+            due_total = int(payload.get("due_total", 0))
+            due_on_time = int(payload.get("due_on_time", 0))
+        elif enquiry_id:
+            due_raw = _lookup_enquiry_due_date_raw(db_path, enquiry_id)
+            due_total, due_on_time = compute_due_on_time_counts(due_raw, business_date)
+        else:
+            due_total = 0
+            due_on_time = int(payload.get("due_on_time", 0))
+
         res = log_pilot_effort_session(
             db_path,
             business_date=business_date,
@@ -1041,15 +1211,14 @@ def post_pilot_effort(
             queue_prep_minutes=float(payload.get("queue_prep_minutes", 0.0)),
             triage_minutes=float(payload["triage_minutes"]) if payload.get("triage_minutes") is not None else None,
             triage_duration_seconds=float(payload["triage_duration_seconds"]) if payload.get("triage_duration_seconds") is not None else None,
-            due_total=int(payload.get("due_total", 0)),
-            due_on_time=int(payload.get("due_on_time", 0)),
+            due_total=due_total,
+            due_on_time=due_on_time,
             override_count=int(payload.get("override_count", 0)),
             treatment_arm=treatment_arm,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    enquiry_id = str(payload.get("enquiry_id") or "").strip()
     if enquiry_id:
         exp = record_exposure_log(
             db_path,
@@ -1062,8 +1231,69 @@ def post_pilot_effort(
         )
         res["exposure_log_id"] = exp["id"]
 
+    res["due_total"] = due_total
+    res["due_on_time"] = due_on_time
     res["treatment_arm"] = treatment_arm
     return res
+
+
+@app.post("/pilot/exposure")
+@app.post("/api/v1/pilot/exposure")
+def post_pilot_exposure(
+    payload: dict[str, Any] = Body(...),
+    auth: AuthContext | None = Depends(
+        require_roles({"SALES_READER", "SUPERVISOR", "ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """WP 05 / USR 06: Ghi nhận batch hoặc single exposure_logs kèm chống trùng lặp trong ngày và phân bổ treatment_arm."""
+    _assert_not_restoring()
+    db_path = get_db_path()
+    now_vn = datetime.now(VN_TZ).replace(microsecond=0)
+    default_staff_id = str(payload.get("staff_id") or (auth.user_id if auth else "sales_staff")).strip()
+
+    raw_items = payload.get("items")
+    if isinstance(raw_items, list):
+        items_to_log = [it for it in raw_items if isinstance(it, dict)]
+    elif payload.get("enquiry_id"):
+        items_to_log = [payload]
+    else:
+        items_to_log = []
+
+    if not items_to_log:
+        return record_exposure_logs_batch(
+            db_path,
+            items=[],
+            staff_id=default_staff_id,
+            scoring_mode=str(payload.get("scoring_mode") or RULES_LABEL).strip(),
+            now=now_vn,
+        )
+
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in items_to_log:
+        item_staff = str(item.get("staff_id") or default_staff_id).strip()
+        scoring_mode = str(item.get("scoring_mode") or payload.get("scoring_mode") or RULES_LABEL).strip()
+        grouped.setdefault((item_staff, scoring_mode), []).append(item)
+
+    recorded = 0
+    skipped_duplicates = 0
+    total_count = 0
+    for (item_staff, scoring_mode), group_items in grouped.items():
+        res = record_exposure_logs_batch(
+            db_path,
+            items=group_items,
+            staff_id=item_staff,
+            scoring_mode=scoring_mode,
+            now=now_vn,
+        )
+        recorded += int(res["recorded"])
+        skipped_duplicates += int(res["skipped_duplicates"])
+        total_count = int(res["exposure_logs_count"])
+
+    return {
+        "recorded": recorded,
+        "skipped_duplicates": skipped_duplicates,
+        "exposure_logs_count": total_count,
+    }
 
 
 @app.get("/pilot/telemetry")

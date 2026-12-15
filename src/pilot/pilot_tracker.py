@@ -17,6 +17,39 @@ TARGET_EFFORT_REDUCTION_PCT = 20.0
 DEFAULT_BASELINE_TRIAGE_MINUTES = 6.0
 
 
+def _parse_iso_date(value: str | date | datetime | None) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).date()
+        except ValueError:
+            return None
+
+
+def compute_due_on_time_counts(
+    contract_due_date: str | None,
+    business_date: str | date,
+) -> tuple[int, int]:
+    """Tính (due_total, due_on_time) từ contract_due_date và business_date."""
+    due = _parse_iso_date(contract_due_date)
+    if due is None:
+        return (0, 0)
+    b_date = _parse_iso_date(business_date)
+    if b_date is None:
+        raise ValueError("business_date phải là ngày ISO hợp lệ.")
+    return (1, 1) if b_date <= due else (1, 0)
+
+
 def assign_account_treatment(
     account_key: str,
     *,
@@ -200,11 +233,15 @@ def summarize_pilot_20bd(
             conflict_row = conn.execute(
                 """
                 SELECT COUNT(*) FROM (
-                    SELECT COALESCE(NULLIF(UPPER(TRIM(project_ref_code)), ''), UPPER(TRIM(account_key))) AS grp_key
+                    SELECT
+                        CASE
+                            WHEN COALESCE(TRIM(account_key), '') != '' THEN 'ACCT:' || UPPER(TRIM(account_key))
+                            ELSE 'PROJ:' || UPPER(TRIM(project_ref_code))
+                        END AS grp_key
                     FROM pilot_assignments
-                    WHERE COALESCE(TRIM(project_ref_code), '') != '' OR COALESCE(TRIM(account_key), '') != ''
+                    WHERE COALESCE(TRIM(account_key), '') != '' OR COALESCE(TRIM(project_ref_code), '') != ''
                     GROUP BY grp_key
-                    HAVING COUNT(DISTINCT treatment_arm) > 1
+                    HAVING COUNT(DISTINCT UPPER(TRIM(treatment_arm))) > 1
                 )
                 """
             ).fetchone()
@@ -291,6 +328,64 @@ def summarize_pilot_20bd(
 
 
 
+def _assign_or_get_pilot_treatment_conn(
+    conn: sqlite3.Connection,
+    *,
+    account_key: str | None = None,
+    project_ref_code: str | None = None,
+    salt: str = "songnhat-pilot-v1",
+    control_ratio: float = 0.5,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    proj = str(project_ref_code or "").strip().upper()
+    acct = str(account_key or "").strip().upper()
+    if not acct and not proj:
+        raise ValueError("Cần cung cấp account_key hoặc project_ref_code để phân bổ pilot.")
+    assignment_key = f"ACCT:{acct}" if acct else f"PROJ:{proj}"
+
+    existing = conn.execute(
+        "SELECT treatment_arm, assigned_at, assignment_key FROM pilot_assignments WHERE assignment_key = ? LIMIT 1",
+        (assignment_key,),
+    ).fetchone()
+    if existing is None and acct:
+        # Reuse any legacy PROJ:* row for the same account so we never introduce a conflicting arm
+        existing = conn.execute(
+            """
+            SELECT treatment_arm, assigned_at, assignment_key
+            FROM pilot_assignments
+            WHERE UPPER(TRIM(COALESCE(account_key, ''))) = ?
+            ORDER BY id ASC
+            LIMIT 1
+            """,
+            (acct,),
+        ).fetchone()
+    if existing is not None:
+        return {
+            "assignment_key": str(existing[2]),
+            "account_key": acct or None,
+            "project_ref_code": proj or None,
+            "treatment_arm": str(existing[0]),
+            "assigned_at": str(existing[1]),
+        }
+
+    arm = assign_account_treatment(assignment_key, salt=salt, control_ratio=control_ratio)
+    assigned_at = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0).isoformat()
+    conn.execute(
+        """
+        INSERT INTO pilot_assignments (assignment_key, account_key, project_ref_code, treatment_arm, assigned_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (assignment_key, acct or None, proj or None, arm, assigned_at),
+    )
+    return {
+        "assignment_key": assignment_key,
+        "account_key": acct or None,
+        "project_ref_code": proj or None,
+        "treatment_arm": arm,
+        "assigned_at": assigned_at,
+    }
+
+
 def assign_or_get_pilot_treatment(
     db_path: str | Path,
     *,
@@ -300,44 +395,101 @@ def assign_or_get_pilot_treatment(
     control_ratio: float = 0.5,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """PLPT-68: Phân bổ nhất quán theo project_ref_code / account_key và lưu vào pilot_assignments."""
-    proj = str(project_ref_code or "").strip().upper()
-    acct = str(account_key or "").strip().upper()
-    if not proj and not acct:
-        raise ValueError("Cần cung cấp account_key hoặc project_ref_code để phân bổ pilot.")
-    assignment_key = f"PROJ:{proj}" if proj else f"ACCT:{acct}"
-    arm = assign_account_treatment(assignment_key, salt=salt, control_ratio=control_ratio)
-    assigned_at = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0).isoformat()
-
+    """PLPT-70: Khóa phân bổ nhất quán theo account_key (fallback project_ref_code) vào pilot_assignments."""
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         with conn:
             ensure_pilot_tables(conn)
-            existing = conn.execute(
-                "SELECT treatment_arm, assigned_at FROM pilot_assignments WHERE assignment_key = ? LIMIT 1",
-                (assignment_key,),
-            ).fetchone()
-            if existing is not None:
-                return {
-                    "assignment_key": assignment_key,
-                    "account_key": acct or None,
-                    "project_ref_code": proj or None,
-                    "treatment_arm": str(existing[0]),
-                    "assigned_at": str(existing[1]),
-                }
-            conn.execute(
-                """
-                INSERT INTO pilot_assignments (assignment_key, account_key, project_ref_code, treatment_arm, assigned_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (assignment_key, acct or None, proj or None, arm, assigned_at),
+            return _assign_or_get_pilot_treatment_conn(
+                conn,
+                account_key=account_key,
+                project_ref_code=project_ref_code,
+                salt=salt,
+                control_ratio=control_ratio,
+                now=now,
             )
-            conn.commit()
+
+
+def record_exposure_logs_batch(
+    db_path: str | Path,
+    *,
+    items: list[dict[str, Any]],
+    staff_id: str,
+    scoring_mode: str = "RULES_BASELINE",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """PLPT-70: Ghi lô exposure_logs trong 1 transaction, nhất quán theo account_key và chống trùng trong ngày."""
+    ts = (now or datetime.now(VN_TZ)).astimezone(VN_TZ).replace(microsecond=0)
+    exposed_at = ts.isoformat()
+    exposed_date = ts.date().isoformat()
+    eff_staff_id = str(staff_id or "sales_staff").strip()
+    eff_scoring_mode = str(scoring_mode or "RULES_BASELINE").strip()
+
+    recorded = 0
+    skipped_duplicates = 0
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        with conn:
+            ensure_pilot_tables(conn)
+            seen_today = {
+                str(r[0])
+                for r in conn.execute(
+                    """
+                    SELECT enquiry_id FROM exposure_logs
+                    WHERE staff_id = ? AND scoring_mode = ? AND substr(exposed_at, 1, 10) = ?
+                    """,
+                    (eff_staff_id, eff_scoring_mode, exposed_date),
+                ).fetchall()
+            }
+            for item in items:
+                enquiry_id = str(item.get("enquiry_id") or "").strip()
+                if not enquiry_id:
+                    continue
+                if enquiry_id in seen_today:
+                    skipped_duplicates += 1
+                    continue
+
+                acct = str(item.get("account_key") or "").strip()
+                proj = str(item.get("project_ref_code") or "").strip()
+                if acct or proj:
+                    arm = _assign_or_get_pilot_treatment_conn(
+                        conn,
+                        account_key=acct or None,
+                        project_ref_code=proj or None,
+                        now=ts,
+                    )["treatment_arm"]
+                else:
+                    arm = str(item.get("treatment_arm") or "RULES_CONTROL").strip().upper()
+
+                model_rank_raw = item.get("model_rank")
+                model_rank = (
+                    int(model_rank_raw)
+                    if model_rank_raw is not None and str(model_rank_raw).strip() != ""
+                    else None
+                )
+                conn.execute(
+                    """
+                    INSERT INTO exposure_logs (
+                        enquiry_id, account_key, staff_id, treatment_arm, scoring_mode, model_rank, exposed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        enquiry_id,
+                        acct,
+                        eff_staff_id,
+                        arm,
+                        eff_scoring_mode,
+                        model_rank,
+                        exposed_at,
+                    ),
+                )
+                seen_today.add(enquiry_id)
+                recorded += 1
+
+            exposure_logs_count = int(conn.execute("SELECT COUNT(*) FROM exposure_logs").fetchone()[0])
+
     return {
-        "assignment_key": assignment_key,
-        "account_key": acct or None,
-        "project_ref_code": proj or None,
-        "treatment_arm": arm,
-        "assigned_at": assigned_at,
+        "recorded": recorded,
+        "skipped_duplicates": skipped_duplicates,
+        "exposure_logs_count": exposure_logs_count,
     }
 
 

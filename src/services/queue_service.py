@@ -51,6 +51,14 @@ ALLOWED_OVERRIDE_REASON_CODES = {
     "OTHER_VERIFIED",
 }
 
+ALLOWED_REVIEW_DECISION_TYPES = {
+    "ACCEPT_PRIORITY",
+    "OVERRIDE_PRIORITY",
+    "CONTACT_ATTEMPT",
+    "QUALIFICATION_NOTE",
+    "LOCAL_CLOSE",
+}
+
 CAUSAL_DISCLAIMER = (
     "Contributing factors reflect historical qualification associations at t0, "
     "not causal proof that contacting a lead will result in a sale."
@@ -298,15 +306,82 @@ def read_quarantine_records() -> list[dict[str, Any]]:
     return records
 
 
+def _read_account_owner_map(conn: sqlite3.Connection) -> dict[str, str]:
+    """Đọc internal_accounts 1 lần/request để ánh xạ account_key -> user_id (ưu tiên SALES_READER/SUPERVISOR ACTIVE)."""
+    has_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='internal_accounts'"
+    ).fetchone()
+    if not has_tbl:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT user_id, role, assigned_accounts_json
+        FROM internal_accounts
+        WHERE UPPER(TRIM(COALESCE(status, ''))) = 'ACTIVE'
+        ORDER BY CASE UPPER(TRIM(COALESCE(role, '')))
+            WHEN 'SALES_READER' THEN 0
+            WHEN 'SUPERVISOR' THEN 1
+            ELSE 2
+        END, user_id ASC
+        """
+    ).fetchall()
+    owner_map: dict[str, str] = {}
+    for row in rows:
+        uid = str(row[0] or "").strip()
+        raw_accts = row[2]
+        if not uid or not raw_accts:
+            continue
+        try:
+            accts = json.loads(raw_accts)
+        except Exception:
+            continue
+        for acct in accts:
+            key = str(acct or "").strip().upper()
+            if key and key not in owner_map:
+                owner_map[key] = uid
+    return owner_map
+
+
+def _resolve_owner(
+    raw_row: dict[str, Any],
+    account_key: str,
+    account_owner_map: dict[str, str] | None = None,
+) -> str:
+    acct_norm = str(account_key or raw_row.get("account_key") or "").strip().upper()
+    if acct_norm and account_owner_map and acct_norm in account_owner_map:
+        return account_owner_map[acct_norm]
+    raw_owner = str(raw_row.get("owner") or raw_row.get("assigned_owner") or "").strip()
+    if raw_owner:
+        return raw_owner
+    raw_team = str(raw_row.get("team_id") or raw_row.get("assigned_team") or "").strip()
+    if raw_team:
+        return raw_team
+    return "UNASSIGNED"
+
+
+def _format_contract_due_date(raw_due: Any) -> str:
+    if raw_due is None or str(raw_due).strip() == "":
+        return ""
+    s = str(raw_due).strip()
+    d = _parse_date(s)
+    if d is not None:
+        return d.isoformat()
+    dt = _parse_datetime(s)
+    if dt is not None:
+        return dt.astimezone(VN_TZ).date().isoformat()
+    return ""
+
+
 def load_enquiries_and_meta(
     now: datetime | None = None,
     *,
     include_cutoff: bool = False,
+    include_owner_map: bool = False,
 ) -> tuple[Any, ...]:
     """
     Đọc clean_enquiries (hoặc fallback raw_enquiries), loại bỏ Closed/withdrawn,
     lấy blocked_accounts, reviewed_enquiries, overridden_enquiries, steward_review_count,
-    và tính source_age_hours (cùng source_cutoff ISO khi include_cutoff=True).
+    và tính source_age_hours (cùng source_cutoff ISO khi include_cutoff=True, owner_map khi include_owner_map=True).
     """
     db_path = get_db_path()
     if not db_path.exists():
@@ -326,9 +401,12 @@ def load_enquiries_and_meta(
 
             table_name = "clean_enquiries" if has_clean else ("raw_enquiries" if has_raw else None)
             if table_name is None:
+                base_empty: list[Any] = [[], set(), set(), None, set(), set(), 0]
                 if include_cutoff:
-                    return [], set(), set(), None, set(), set(), 0, None
-                return [], set(), set(), None, set(), set(), 0
+                    base_empty.append(None)
+                if include_owner_map:
+                    base_empty.append({})
+                return tuple(base_empty)
 
             cursor.execute(
                 f"SELECT * FROM {table_name} "
@@ -370,20 +448,9 @@ def load_enquiries_and_meta(
                 )
 
             age_hours, source_cutoff = read_source_freshness(conn, enquiries, now)
+            owner_map = _read_account_owner_map(conn) if include_owner_map else None
 
-            if include_cutoff:
-                return (
-                    enquiries,
-                    blocked_enquiries,
-                    blocked_accounts,
-                    age_hours,
-                    reviewed_enquiries,
-                    overridden_enquiries,
-                    steward_count,
-                    source_cutoff,
-                )
-
-            return (
+            result_items: list[Any] = [
                 enquiries,
                 blocked_enquiries,
                 blocked_accounts,
@@ -391,7 +458,12 @@ def load_enquiries_and_meta(
                 reviewed_enquiries,
                 overridden_enquiries,
                 steward_count,
-            )
+            ]
+            if include_cutoff:
+                result_items.append(source_cutoff)
+            if include_owner_map:
+                result_items.append(owner_map)
+            return tuple(result_items)
 
 
 def _format_sla_due_timestamp(raw_due: Any) -> str | None:
@@ -778,7 +850,8 @@ def build_workspace_queue_payload(
         overridden_enquiries,
         steward_count,
         source_cutoff,
-    ) = load_enquiries_and_meta(now=now_vn, include_cutoff=True)
+        account_owner_map,
+    ) = load_enquiries_and_meta(now=now_vn, include_cutoff=True, include_owner_map=True)
     k = capacity_k if capacity_k is not None else get_daily_capacity_k()
     db_file = get_db_path()
     active_hold = get_active_incident_hold(db_file)
@@ -851,6 +924,7 @@ def build_workspace_queue_payload(
             "carry_out_tenths": 0,
             "capacity_exceeded_by": 0,
             "overdue_2bd_count": 0,
+            "overdue_2bd_items": [],
             "is_overloaded": False,
             "unscored_count": 0,
             "quarantine_count": scoped_q_count,
@@ -900,8 +974,8 @@ def build_workspace_queue_payload(
                 _SNAPSHOT_RANK_CACHE.clear()
             _SNAPSHOT_RANK_CACHE[cache_key] = [dict(x) for x in ranked]
 
-    # Tính overdue 2 ngày làm việc trên toàn tập active hợp lệ
-    overdue_2bd_count = 0
+    # Tính overdue 2 ngày làm việc trên toàn tập active hợp lệ thuộc scope
+    overdue_2bd_raw: list[dict[str, Any]] = []
     for entry in ranked:
         enq_id = str(entry.get("enquiry_id") or "").strip()
         t0_dt = _parse_datetime(entry.get("t0_time"))
@@ -913,7 +987,18 @@ def build_workspace_queue_payload(
         )
         entry["is_overdue_2bd"] = is_overdue
         if is_overdue:
-            overdue_2bd_count += 1
+            raw_row = enq_by_id.get(enq_id, {})
+            acct_key = str(entry.get("account_key") or "")
+            overdue_2bd_raw.append(
+                {
+                    "enquiry_id": enq_id,
+                    "account_key": acct_key,
+                    "owner": _resolve_owner(raw_row, acct_key, account_owner_map),
+                    "t0_time": str(entry.get("t0_time") or ""),
+                    "sla_due_timestamp": _format_sla_due_timestamp(raw_row.get("contract_due_date")),
+                }
+            )
+    overdue_2bd_count = len(overdue_2bd_raw)
 
     # Chốt Analyst PLPT-24: Tách rạch ròi Active và Unscored (không trùng hồ sơ giữa 2 tab)
     active_candidates: list[dict[str, Any]] = []
@@ -981,6 +1066,7 @@ def build_workspace_queue_payload(
                 model_version=model_version,
                 source_cutoff=source_cutoff,
                 include_explanations=can_read_explanations,
+                account_owner_map=account_owner_map,
             )
             for entry in unscored_entries
         ]
@@ -989,6 +1075,7 @@ def build_workspace_queue_payload(
         current_restrictions = get_current_contact_restrictions(db_file)
         unscored_items = remove_contact_restricted(unscored_items, current_restrictions)
         unscored_count = len(remove_contact_restricted(unscored_entries, current_restrictions))
+        overdue_2bd_filtered = remove_contact_restricted(overdue_2bd_raw, current_restrictions)
         start = (page - 1) * limit
         unsc_total = len(unscored_items)
         unsc_total_pages, unsc_pagination = _build_pagination(page, limit, unsc_total)
@@ -1010,7 +1097,8 @@ def build_workspace_queue_payload(
             "carry_in_tenths": carry_in_tenths,
             "carry_out_tenths": carry_out_tenths,
             "capacity_exceeded_by": capacity_exceeded_by,
-            "overdue_2bd_count": overdue_2bd_count,
+            "overdue_2bd_count": len(overdue_2bd_filtered),
+            "overdue_2bd_items": [] if is_stale else overdue_2bd_filtered,
             "is_overloaded": is_overloaded,
             "unscored_count": unscored_count,
             "quarantine_count": quarantine_count,
@@ -1051,6 +1139,7 @@ def build_workspace_queue_payload(
             model_version=model_version,
             source_cutoff=source_cutoff,
             include_explanations=can_read_explanations,
+            account_owner_map=account_owner_map,
         )
         for entry in active_display
     ]
@@ -1061,6 +1150,7 @@ def build_workspace_queue_payload(
     current_restrictions = get_current_contact_restrictions(db_file)
     formatted_items = remove_contact_restricted(formatted_items, current_restrictions)
     unscored_count = len(remove_contact_restricted(unscored_entries, current_restrictions))
+    overdue_2bd_filtered = remove_contact_restricted(overdue_2bd_raw, current_restrictions)
     start = (page - 1) * limit
     paged_items = [] if is_stale else formatted_items[start : start + limit]
     active_total = len(formatted_items) if not is_stale else 0
@@ -1084,7 +1174,8 @@ def build_workspace_queue_payload(
         "carry_in_tenths": carry_in_tenths,
         "carry_out_tenths": carry_out_tenths,
         "capacity_exceeded_by": capacity_exceeded_by,
-        "overdue_2bd_count": overdue_2bd_count,
+        "overdue_2bd_count": len(overdue_2bd_filtered),
+        "overdue_2bd_items": [] if is_stale else overdue_2bd_filtered,
         "is_overloaded": is_overloaded,
         "unscored_count": unscored_count,
         "quarantine_count": quarantine_count,
@@ -1165,18 +1256,20 @@ def _format_workspace_item(
     model_version: str | None = None,
     source_cutoff: str | None = None,
     include_explanations: bool = True,
+    account_owner_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     enq_id = str(entry.get("enquiry_id") or "").strip()
+    acct_key = str(entry.get("account_key") or "")
     is_overridden = enq_id in overridden_enquiries
     reasons = list(entry.get("reasons") or [])[:3] if include_explanations else []
     contributing_factors = _build_contributing_factors(entry, raw_row) if include_explanations else []
     return {
         "enquiry_id": enq_id,
-        "account_key": str(entry.get("account_key") or ""),
+        "account_key": acct_key,
         "product_family": str(raw_row.get("product_family") or ""),
         "spec_completeness": str(raw_row.get("spec_completeness") or ""),
         "cohort_id": cohort_id,
-        "owner": str(raw_row.get("owner") or raw_row.get("assigned_owner") or "Sales Team"),
+        "owner": _resolve_owner(raw_row, acct_key, account_owner_map),
         "model_rank": int(entry.get("final_rank") or entry.get("queue_rank") or 0),
         "final_work_order": int(entry.get("final_work_order") or entry.get("final_rank") or 0),
         "snapshot_age_hours": source_age_hours,
@@ -1184,6 +1277,7 @@ def _format_workspace_item(
         "rule_version": rule_version,
         "model_version": model_version,
         "source_cutoff": source_cutoff,
+        "contract_due_date": _format_contract_due_date(raw_row.get("contract_due_date")),
         "sla_due_timestamp": _format_sla_due_timestamp(raw_row.get("contract_due_date")),
         "rule_score": float(entry["rules_score"]),
         "is_urgent": bool(entry.get("tier0_bypass")),
@@ -1259,19 +1353,36 @@ def record_workspace_review(payload: dict[str, Any], user_id: str) -> dict[str, 
     if not enquiry_id:
         raise ValueError("enquiry_id là bắt buộc.")
     _assert_enquiry_actionable(enquiry_id)
-    if decision_type not in {"ACCEPT_PRIORITY", "OVERRIDE_PRIORITY"}:
-        raise ValueError("decision_type phải là ACCEPT_PRIORITY hoặc OVERRIDE_PRIORITY.")
-
-    contact_permission_verified = bool(payload.get("contact_permission_verified", False))
-    contact_attempted = bool(payload.get("contact_attempted", False))
-    if (decision_type == "ACCEPT_PRIORITY" or contact_attempted) and not contact_permission_verified:
+    if decision_type not in ALLOWED_REVIEW_DECISION_TYPES:
         raise ValueError(
-            "Phải xác minh contact_permission_verified=true (quyền liên hệ gốc trên CRM) "
-            "trước khi ghi nhận ACCEPT hoặc thực hiện liên hệ."
+            f"decision_type không hợp lệ ({decision_type}). Cho phép: {sorted(ALLOWED_REVIEW_DECISION_TYPES)}"
         )
 
-    review_completed = bool(payload.get("review_completed", True))
+    contact_permission_verified = bool(payload.get("contact_permission_verified", False))
     next_step_note = str(payload.get("next_step_note") or "").strip()
+
+    if decision_type == "CONTACT_ATTEMPT":
+        if not contact_permission_verified:
+            raise ValueError(
+                "Phải xác minh contact_permission_verified=true (quyền liên hệ gốc trên CRM) "
+                "trước khi ghi nhận CONTACT_ATTEMPT."
+            )
+        contact_attempted = True
+        review_completed = True
+    elif decision_type in {"QUALIFICATION_NOTE", "LOCAL_CLOSE"}:
+        if not next_step_note:
+            raise ValueError(f"next_step_note không được để trống khi ghi nhận {decision_type}.")
+        contact_attempted = False
+        review_completed = True
+    else:
+        contact_attempted = bool(payload.get("contact_attempted", False))
+        if (decision_type == "ACCEPT_PRIORITY" or contact_attempted) and not contact_permission_verified:
+            raise ValueError(
+                "Phải xác minh contact_permission_verified=true (quyền liên hệ gốc trên CRM) "
+                "trước khi ghi nhận ACCEPT hoặc thực hiện liên hệ."
+            )
+        review_completed = bool(payload.get("review_completed", True))
+
     now_iso = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
 
     db_path = get_db_path()
@@ -1305,8 +1416,10 @@ def record_workspace_review(payload: dict[str, Any], user_id: str) -> dict[str, 
         "contact_permission_verified": contact_permission_verified,
         "contact_attempted": contact_attempted,
         "review_completed": review_completed,
+        "next_step_note": next_step_note,
         "reviewed_by": user_id,
         "reviewed_at": now_iso,
+        "isolated_from_outcome_events": True,
     }
 
 

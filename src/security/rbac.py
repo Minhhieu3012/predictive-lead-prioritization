@@ -19,6 +19,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "explanations:read",
         "workspace:review",
         "workspace:override",
+        "workspace:export",
     },
     "SUPERVISOR": {
         "queue:read",
@@ -26,6 +27,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "workspace:review",
         "workspace:override",
         "workspace:block",
+        "workspace:export",
         "overdue:audit",
         "incident:hold",
     },
@@ -52,6 +54,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "workspace:review",
         "workspace:override",
         "workspace:block",
+        "workspace:export",
         "incident:hold",
         "ops:backup",
         "ops:restore",

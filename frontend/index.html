@@ -86,6 +86,8 @@
         </select>
         <input id="search-query" class="search-input" type="text" placeholder="Tìm tiếng Việt có dấu hoặc không dấu (vd: dong co, bien tan)..." />
         <button id="btn-search" type="button" class="btn-primary btn-sm">Lọc</button>
+        <button id="btn-export-queue-csv" type="button" class="btn-secondary btn-sm">Xuất CSV hàng đợi</button>
+        <button id="btn-export-queue-json" type="button" class="btn-secondary btn-sm">Xuất JSON hàng đợi</button>
       </div>
 
       <div class="card" id="block-panel">
@@ -784,7 +786,7 @@
               <th>Điểm (phi %) · Chế độ · Phiên bản &amp; Mốc nguồn</th>
               <th>snapshot_age / SLA</th>
               <th>Tối đa 3 yếu tố đóng góp, Giá trị nguồn (t0) &amp; Dấu thời gian</th>
-              <th>Thao tác (ACCEPT / OVERRIDE)</th>
+              <th>Thao tác (ACCEPT / Liên hệ / OVERRIDE)</th>
             </tr>
           </thead>
           <tbody id="queue-body"></tbody>

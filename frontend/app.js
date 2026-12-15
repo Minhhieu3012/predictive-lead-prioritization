@@ -5,12 +5,15 @@ const API_BASE =
     ? window.location.origin
     : "http://127.0.0.1:8000";
 
+const WORKSPACE_ACTION_ROLES = ["SALES_READER", "SUPERVISOR", "ADMINISTRATOR"];
 let currentView = "active";
 let currentPage = 1;
 let pageLimit = 50;
 let totalPages = 1;
 let pendingOverrideEnqId = "";
+let pendingOverrideRow = null;
 let triageStartMs = performance.now();
+const sentExposureKeys = new Set();
 
 function stripVietnameseDiacritics(str) {
   return String(str || "")
@@ -69,6 +72,14 @@ function showWorkspace() {
   if (s5Tab) {
     s5Tab.style.display = canSeeOpsTabs ? "inline-block" : "none";
   }
+  const canExportQueue = WORKSPACE_ACTION_ROLES.includes(sess.role);
+  for (const btnId of ["btn-export-queue-csv", "btn-export-queue-json"]) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.disabled = !canExportQueue;
+      btn.style.display = canExportQueue ? "inline-block" : "none";
+    }
+  }
   if (!canSeeOpsTabs && (currentView === "pipeline" || currentView === "gate_g1" || currentView === "sprint4" || currentView === "sprint5")) {
     currentView = "active";
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === "active"));
@@ -103,9 +114,19 @@ async function apiFetch(path, options = {}) {
   return res;
 }
 
-function openOverrideModal(enqId) {
-  pendingOverrideEnqId = enqId;
-  document.getElementById("ov-enquiry-label").textContent = enqId;
+function openOverrideModal(rowOrEnqId) {
+  const row =
+    rowOrEnqId && typeof rowOrEnqId === "object"
+      ? rowOrEnqId
+      : { enquiry_id: String(rowOrEnqId || ""), account_key: "", model_rank: null, scoring_mode: "RULES_BASELINE" };
+  pendingOverrideRow = {
+    enquiry_id: row.enquiry_id || "",
+    account_key: row.account_key || "",
+    model_rank: row.model_rank ?? null,
+    scoring_mode: row.scoring_mode || "RULES_BASELINE",
+  };
+  pendingOverrideEnqId = pendingOverrideRow.enquiry_id;
+  document.getElementById("ov-enquiry-label").textContent = pendingOverrideEnqId;
   document.getElementById("override-justification").value = "";
   document.getElementById("override-modal").style.display = "flex";
 }
@@ -237,14 +258,31 @@ function buildQueueRow(row) {
   btnAccept.textContent = "ACCEPT";
   btnAccept.disabled = true;
 
+  const btnContact = document.createElement("button");
+  btnContact.type = "button";
+  btnContact.className = "btn-primary btn-sm";
+  btnContact.textContent = "Liên hệ";
+  btnContact.disabled = true;
+
   const btnOverride = document.createElement("button");
   btnOverride.type = "button";
   btnOverride.className = "btn-secondary btn-sm";
   btnOverride.textContent = "OVERRIDE";
   btnOverride.disabled = true;
 
+  const btnQualNote = document.createElement("button");
+  btnQualNote.type = "button";
+  btnQualNote.className = "btn-secondary btn-sm";
+  btnQualNote.textContent = "Ghi chú Qual.";
+
+  const btnLocalClose = document.createElement("button");
+  btnLocalClose.type = "button";
+  btnLocalClose.className = "btn-secondary btn-sm";
+  btnLocalClose.textContent = "Đóng cục bộ";
+
   consentCb.addEventListener("change", () => {
     btnAccept.disabled = !consentCb.checked;
+    btnContact.disabled = !consentCb.checked;
     btnOverride.disabled = !consentCb.checked;
   });
 
@@ -258,8 +296,8 @@ function buildQueueRow(row) {
       body: JSON.stringify({
         enquiry_id: row.enquiry_id,
         decision_type: "ACCEPT_PRIORITY",
-        contact_permission_verified: consentCb.checked,
-        contact_attempted: consentCb.checked,
+        contact_permission_verified: true,
+        contact_attempted: false,
         review_completed: true,
       }),
     });
@@ -268,7 +306,85 @@ function buildQueueRow(row) {
       resAcc.ok ? "ok" : "err",
       resAcc.ok ? `Đã ghi nhận ACCEPT_PRIORITY cho ${row.enquiry_id}` : bodyAcc.detail || "Lỗi"
     );
-    if (resAcc.ok) loadQueue();
+    if (resAcc.ok) {
+      await recordPilotTriageEffort(row.enquiry_id, row.account_key, 0, row.model_rank, row.scoring_mode);
+      loadQueue();
+    }
+  });
+
+  btnContact.addEventListener("click", async () => {
+    if (!consentCb.checked) {
+      showMessage("err", "Vui lòng tick xác nhận quyền liên hệ hợp pháp trước khi ghi nhận Liên hệ.");
+      return;
+    }
+    const resCt = await apiFetch("/api/v1/workspace/review", {
+      method: "POST",
+      body: JSON.stringify({
+        enquiry_id: row.enquiry_id,
+        decision_type: "CONTACT_ATTEMPT",
+        contact_permission_verified: true,
+        contact_attempted: true,
+        review_completed: true,
+      }),
+    });
+    const bodyCt = await resCt.json();
+    showMessage(
+      resCt.ok ? "ok" : "err",
+      resCt.ok ? `Đã ghi nhận CONTACT_ATTEMPT cho ${row.enquiry_id}` : bodyCt.detail || "Lỗi"
+    );
+    if (resCt.ok) loadQueue();
+  });
+
+  btnQualNote.addEventListener("click", async () => {
+    const raw = window.prompt(`Nhập ghi chú qualification cho ${row.enquiry_id}:`, "");
+    if (raw === null) return;
+    const note = raw.trim();
+    if (!note) {
+      showMessage("err", "Ghi chú qualification không được để trống.");
+      return;
+    }
+    const resQual = await apiFetch("/api/v1/workspace/review", {
+      method: "POST",
+      body: JSON.stringify({
+        enquiry_id: row.enquiry_id,
+        decision_type: "QUALIFICATION_NOTE",
+        next_step_note: note,
+        contact_attempted: false,
+        review_completed: true,
+      }),
+    });
+    const bodyQual = await resQual.json();
+    showMessage(
+      resQual.ok ? "ok" : "err",
+      resQual.ok ? `Đã lưu QUALIFICATION_NOTE cho ${row.enquiry_id}` : bodyQual.detail || "Lỗi"
+    );
+    if (resQual.ok) loadQueue();
+  });
+
+  btnLocalClose.addEventListener("click", async () => {
+    const raw = window.prompt(`Nhập lý do đóng cục bộ cho ${row.enquiry_id}:`, "");
+    if (raw === null) return;
+    const note = raw.trim();
+    if (!note) {
+      showMessage("err", "Lý do đóng cục bộ không được để trống.");
+      return;
+    }
+    const resClose = await apiFetch("/api/v1/workspace/review", {
+      method: "POST",
+      body: JSON.stringify({
+        enquiry_id: row.enquiry_id,
+        decision_type: "LOCAL_CLOSE",
+        next_step_note: note,
+        contact_attempted: false,
+        review_completed: true,
+      }),
+    });
+    const bodyClose = await resClose.json();
+    showMessage(
+      resClose.ok ? "ok" : "err",
+      resClose.ok ? `Đã ghi nhận LOCAL_CLOSE cho ${row.enquiry_id}` : bodyClose.detail || "Lỗi"
+    );
+    if (resClose.ok) loadQueue();
   });
 
   btnOverride.addEventListener("click", () => {
@@ -276,10 +392,13 @@ function buildQueueRow(row) {
       showMessage("err", "Vui lòng tick xác nhận quyền liên hệ hợp pháp trước khi OVERRIDE.");
       return;
     }
-    openOverrideModal(row.enquiry_id);
+    openOverrideModal(row);
   });
 
-  tdAction.append(consentLabel, btnAccept, document.createTextNode(" "), btnOverride);
+  const actionGroup = document.createElement("div");
+  actionGroup.className = "btn-row";
+  actionGroup.append(btnAccept, btnContact, btnOverride, btnQualNote, btnLocalClose);
+  tdAction.append(consentLabel, actionGroup);
   tr.append(tdModelRank, tdWorkOrder, tdCohortOwner, tdLead, tdScore, tdSla, tdFactors, tdAction);
   return tr;
 }
@@ -430,12 +549,24 @@ async function loadQueue() {
     const sess = getSession();
     const agingPanel = document.getElementById("supervisor-aging-panel");
     const agingList = document.getElementById("supervisor-aging-list");
-    const overdueItems = items.filter((x) => x.is_overdue_2bd);
-    if (sess && (sess.role === "SUPERVISOR" || sess.role === "ADMINISTRATOR") && overdueItems.length > 0) {
+    const overdueItems = Array.isArray(data.overdue_2bd_items)
+      ? data.overdue_2bd_items
+      : items.filter((x) => x.is_overdue_2bd);
+    const overdueCount = Number(data.overdue_2bd_count ?? overdueItems.length);
+    if (
+      sess &&
+      (sess.role === "SUPERVISOR" || sess.role === "ADMINISTRATOR") &&
+      (overdueCount > 0 || overdueItems.length > 0)
+    ) {
       agingPanel.style.display = "block";
-      agingList.textContent = overdueItems.map((x) => `${x.enquiry_id} (${x.account_key})`).join(", ");
+      const summaryPrefix = `Tổng ${overdueCount} hồ sơ quá hạn 2BD toàn cohort`;
+      agingList.textContent =
+        overdueItems.length > 0
+          ? `${summaryPrefix}: ${overdueItems.map((x) => `${x.enquiry_id} (${x.account_key || "-"})`).join(", ")}`
+          : `${summaryPrefix}.`;
     } else {
       agingPanel.style.display = "none";
+      agingList.textContent = "";
     }
 
     for (const row of items) {
@@ -444,6 +575,7 @@ async function loadQueue() {
     tbody.replaceChildren(frag);
     updatePaginationControls(data, items.length);
     window.scrollTo({ top: savedScrollY, behavior: "instant" });
+    await recordQueueExposure(items, data.cohort_id, currentView);
   } catch (err) {
     if (String(err.message) !== "HTTP 401" && String(err.message) !== "Unauthorized") {
       showMessage("err", `Không kết nối được API tại ${API_BASE}.`);
@@ -588,6 +720,7 @@ function initWorkspaceEvents() {
     try {
       await apiFetch("/auth/logout", { method: "POST" });
     } catch (_) {}
+    sentExposureKeys.clear();
     sessionStorage.clear();
     showLogin("Đã đăng xuất.");
   });
@@ -612,6 +745,14 @@ function initWorkspaceEvents() {
   });
   document.getElementById("btn-refresh").addEventListener("click", loadQueue);
   document.getElementById("btn-submit-block").addEventListener("click", submitBlock);
+  const btnExportCsv = document.getElementById("btn-export-queue-csv");
+  if (btnExportCsv) {
+    btnExportCsv.addEventListener("click", () => handleExportWorkspaceQueue("csv"));
+  }
+  const btnExportJson = document.getElementById("btn-export-queue-json");
+  if (btnExportJson) {
+    btnExportJson.addEventListener("click", () => handleExportWorkspaceQueue("json"));
+  }
 
   const btnPrevPage = document.getElementById("btn-prev-page");
   if (btnPrevPage) {
@@ -652,10 +793,16 @@ function initWorkspaceEvents() {
       showMessage("err", "Giải trình nghiệp vụ không được để trống.");
       return;
     }
+    const targetRow = pendingOverrideRow || {
+      enquiry_id: pendingOverrideEnqId,
+      account_key: "",
+      model_rank: null,
+      scoring_mode: "RULES_BASELINE",
+    };
     const resOv = await apiFetch("/api/v1/workspace/override", {
       method: "POST",
       body: JSON.stringify({
-        enquiry_id: pendingOverrideEnqId,
+        enquiry_id: targetRow.enquiry_id,
         override_reason_code: code,
         justification: just,
       }),
@@ -664,9 +811,18 @@ function initWorkspaceEvents() {
     document.getElementById("override-modal").style.display = "none";
     showMessage(
       resOv.ok ? "ok" : "err",
-      resOv.ok ? `Đã ghi staff_override_logs (${code}) cho ${pendingOverrideEnqId}` : bodyOv.detail || "Lỗi"
+      resOv.ok ? `Đã ghi staff_override_logs (${code}) cho ${targetRow.enquiry_id}` : bodyOv.detail || "Lỗi"
     );
-    if (resOv.ok) loadQueue();
+    if (resOv.ok) {
+      await recordPilotTriageEffort(
+        targetRow.enquiry_id,
+        targetRow.account_key,
+        1,
+        targetRow.model_rank,
+        targetRow.scoring_mode
+      );
+      loadQueue();
+    }
   });
 }
 
@@ -688,7 +844,7 @@ async function loadPilotTelemetry() {
   } catch (_) {}
 }
 
-async function recordPilotTriageEffort(enquiryId, accountKey, overrideCount, modelRank) {
+async function recordPilotTriageEffort(enquiryId, accountKey, overrideCount, modelRank, scoringMode) {
   const elapsedSec = Math.max(1, Math.round((performance.now() - triageStartMs) / 1000));
   triageStartMs = performance.now();
   try {
@@ -702,10 +858,97 @@ async function recordPilotTriageEffort(enquiryId, accountKey, overrideCount, mod
         triage_duration_seconds: elapsedSec,
         override_count: overrideCount,
         model_rank: modelRank,
+        scoring_mode: scoringMode || "RULES_BASELINE",
       }),
     });
     loadPilotTelemetry();
   } catch (_) {}
+}
+
+async function recordQueueExposure(items, cohortId, view) {
+  const sess = getSession();
+  if (!sess || !WORKSPACE_ACTION_ROLES.includes(sess.role)) return;
+  if (view !== "active" && view !== "unscored") return;
+  const payloadItems = (items || [])
+    .filter((x) => x && x.enquiry_id)
+    .map((x) => ({
+      enquiry_id: x.enquiry_id,
+      account_key: x.account_key || "",
+      scoring_mode: x.scoring_mode || "RULES_BASELINE",
+      model_rank: x.model_rank ?? null,
+    }));
+  if (payloadItems.length === 0) return;
+  const dedupKey = `${sess.userId}|${cohortId || ""}|${view}|${payloadItems.map((x) => x.enquiry_id).join(",")}`;
+  if (sentExposureKeys.has(dedupKey)) return;
+  sentExposureKeys.add(dedupKey);
+  try {
+    const res = await apiFetch("/api/v1/pilot/exposure", {
+      method: "POST",
+      body: JSON.stringify({ items: payloadItems }),
+    });
+    if (!res.ok) {
+      sentExposureKeys.delete(dedupKey);
+    } else {
+      loadPilotTelemetry();
+    }
+  } catch (_) {
+    sentExposureKeys.delete(dedupKey);
+  }
+}
+
+async function handleExportWorkspaceQueue(format) {
+  const sess = getSession();
+  if (!sess || !WORKSPACE_ACTION_ROLES.includes(sess.role)) {
+    showMessage("err", "Vai trò hiện tại không có quyền xuất hàng đợi (HTTP 403).");
+    return;
+  }
+  const fmt = format === "json" ? "json" : "csv";
+  const exportView = currentView === "unscored" ? "unscored" : "active";
+  const qVal = document.getElementById("search-query").value.trim();
+  const incOverflow = document.getElementById("overflow-toggle").value === "true";
+  const params = new URLSearchParams({
+    format: fmt,
+    view: exportView,
+    include_overflow: String(incOverflow),
+  });
+  if (qVal) params.set("q", qVal);
+
+  try {
+    const res = await apiFetch(`/api/v1/workspace/export?${params.toString()}`);
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const errBody = await res.json();
+        detail = errBody.detail || "";
+      } catch (_) {}
+      if (!detail) {
+        detail =
+          res.status === 403
+            ? "Không có quyền xuất hàng đợi (HTTP 403)."
+            : res.status === 503
+              ? "Không thể xuất hàng đợi do dữ liệu cũ HOLD_STALE_DATA hoặc đang bảo trì (HTTP 503)."
+              : `Xuất hàng đợi thất bại (HTTP ${res.status}).`;
+      }
+      showMessage("err", detail);
+      return;
+    }
+    const content = await res.text();
+    const mimeType = fmt === "json" ? "application/json;charset=utf-8" : "text/csv;charset=utf-8";
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `workspace_queue_${exportView}.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showMessage("ok", `Đã xuất hàng đợi (${fmt.toUpperCase()}) thành công.`);
+  } catch (err) {
+    if (String(err.message) !== "HTTP 401" && String(err.message) !== "Unauthorized") {
+      showMessage("err", `Không thể xuất hàng đợi từ API tại ${API_BASE}.`);
+    }
+  }
 }
 
 async function loadMonitoringDrift() {

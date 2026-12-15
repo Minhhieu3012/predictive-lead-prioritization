@@ -6,6 +6,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import pandas as pd
 
+from src.ingest.outcome_maturity import MATURE_HORIZON_DAYS, evaluate_60d_outcome_label
+
 VN_TZ = timezone(timedelta(hours=7))
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,7 +23,144 @@ REQUIRED_ENQ_COLS = [
 REQUIRED_OUT_COLS = ["enquiry_id", "event_type", "event_time", "label", "cohort"]
 VALID_PRODUCT_FAMILIES = {"Motor_DongCo", "Drive_BienTan", "Transmission_HopSo"}
 VALID_OUTCOME_LABELS = {"POSITIVE", "NEGATIVE", "Unknown"}
-VALID_MATURITY_STATES = {"MATURE", "IMMATURE"}
+VALID_MATURITY_STATES = {"MATURE", "IMMATURE", "INVALID_EXCLUDED", "IMMATURE_EARLY_CLOSURE"}
+_TRUTHY_FLAGS = {"yes", "true", "1", "y", "confirmed"}
+_NON_EVIDENCE_VALUES = {
+    "", "none", "n/a", "na", "null", "unknown", "no", "false", "0",
+    "missing", "unverified", "pending", "no evidence",
+    "within 60-day observation window",
+    "no qualifying event recorded during full 60-day window",
+    "crm stage only", "crm_stage_only", "stage change only", "stage_change_only",
+}
+_NON_EVIDENCE_PREFIXES = (
+    "no qualifying", "no evidence", "crm stage only", "stage change only", "stage only",
+)
+
+
+def _parse_bool_flag(value: str) -> bool:
+    return str(value or "").strip().lower() in _TRUTHY_FLAGS
+
+
+def _has_qualification_evidence(evidence: str) -> bool:
+    norm = str(evidence or "").strip().lower()
+    if norm in _NON_EVIDENCE_VALUES:
+        return False
+    return not any(norm.startswith(prefix) for prefix in _NON_EVIDENCE_PREFIXES)
+
+
+def _normalize_observer_coverage(value: str) -> str:
+    norm = str(value or "").strip().upper()
+    return "FULL" if norm in {"FULL", "COMPLETE"} else norm
+
+
+def _resolve_observation_time(
+    t0_iso: str, event_time_iso: str, obs_days: int | None, qualified_rubric: bool
+) -> str:
+    if qualified_rubric or obs_days is None or obs_days >= MATURE_HORIZON_DAYS:
+        return event_time_iso
+    t0_dt = datetime.fromisoformat(t0_iso.replace("Z", "+00:00"))
+    event_dt = datetime.fromisoformat(event_time_iso.replace("Z", "+00:00"))
+    if t0_dt.tzinfo is None:
+        t0_dt = t0_dt.replace(tzinfo=VN_TZ)
+    if event_dt.tzinfo is None:
+        event_dt = event_dt.replace(tzinfo=VN_TZ)
+    window_end = t0_dt + timedelta(days=obs_days)
+    return min(event_dt, window_end).astimezone(VN_TZ).replace(microsecond=0).isoformat()
+
+
+def _enforce_outcome_rubric(
+    conn: sqlite3.Connection,
+    rows: list[tuple],
+    row_hints: dict[tuple[str, str, str], tuple[str | None, bool]],
+) -> tuple[list[tuple], list[tuple]]:
+    if not rows:
+        return [], []
+
+    enq_meta: dict[str, tuple[str, str | None]] = {}
+    ids = list({row[0] for row in rows})
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        placeholders = ",".join("?" * len(chunk))
+        for eid, t0_time, wf_state in conn.execute(
+            f"SELECT enquiry_id, t0_time, workflow_state FROM raw_enquiries WHERE enquiry_id IN ({placeholders})",
+            chunk,
+        ).fetchall():
+            enq_meta[eid] = (t0_time, wf_state)
+
+    audited_at = datetime.now(VN_TZ).replace(microsecond=0).isoformat()
+    standardized: list[tuple] = []
+    audit_logs: list[tuple] = []
+
+    for row in rows:
+        (
+            enq_id, event_type, event_time_iso, recorded_at_iso,
+            evidence, need, fit, next_step, coverage, obs_days,
+            claimed_maturity, claimed_label, correction_status, cohort,
+        ) = row
+        meta = enq_meta.get(enq_id)
+        if meta is None:
+            wf_state = None
+            if claimed_label == "Unknown":
+                eval_label = "Unknown"
+                eval_maturity = claimed_maturity or "IMMATURE"
+                elapsed_days = None
+                reason = ""
+            else:
+                eval_label = "Unknown"
+                eval_maturity = "IMMATURE"
+                elapsed_days = None
+                reason = "Missing parent enquiry t0_time in raw_enquiries to verify 60-day rubric/maturity"
+        else:
+            t0_time, wf_state = meta
+            crm_stage, explicit_ev_ok = row_hints.get((enq_id, event_time_iso, recorded_at_iso), (None, True))
+            if crm_stage is None and "stage" in event_type.lower() and "qualified" in event_type.lower():
+                crm_stage = "Qualified"
+            need_ok = _parse_bool_flag(need)
+            fit_ok = _parse_bool_flag(fit)
+            next_ok = _parse_bool_flag(next_step)
+            evidence_ok = _has_qualification_evidence(evidence) and explicit_ev_ok
+            obs_time = _resolve_observation_time(
+                t0_time, event_time_iso, obs_days, need_ok and fit_ok and next_ok and evidence_ok
+            )
+            evaluated = evaluate_60d_outcome_label(
+                t0_time=t0_time,
+                observation_time=obs_time,
+                business_need_confirmed=need_ok,
+                product_fit_confirmed=fit_ok,
+                agreed_next_step_confirmed=next_ok,
+                evidence_checklist_passed=evidence_ok,
+                observer_coverage=_normalize_observer_coverage(coverage),
+                crm_stage=crm_stage,
+                workflow_state=wf_state,
+            )
+            eval_label = evaluated["label"]
+            eval_maturity = evaluated["maturity_state"]
+            elapsed_days = evaluated["elapsed_days"]
+            reason = evaluated["reason"]
+
+        label_changed = eval_label != claimed_label
+        maturity_changed = bool(claimed_maturity) and eval_maturity != claimed_maturity
+        if label_changed or maturity_changed:
+            if label_changed:
+                prefix = "RUBRIC_DOWNGRADED" if eval_label == "Unknown" else "RUBRIC_RECLASSIFIED"
+                new_correction_status = f"{prefix}:{claimed_label}->{eval_label}"
+            else:
+                new_correction_status = f"MATURITY_ADJUSTED:{claimed_maturity}->{eval_maturity}"
+            audit_logs.append((
+                enq_id, event_time_iso, claimed_label, eval_label,
+                claimed_maturity, eval_maturity, wf_state or "", coverage,
+                elapsed_days, reason, audited_at,
+            ))
+        else:
+            new_correction_status = correction_status
+
+        standardized.append((
+            enq_id, event_type, event_time_iso, recorded_at_iso,
+            evidence, need, fit, next_step, coverage, obs_days,
+            eval_maturity, eval_label, new_correction_status, cohort,
+        ))
+
+    return standardized, audit_logs
 
 
 def _store_outcome_history(conn: sqlite3.Connection, rows: list[tuple]) -> None:
@@ -131,6 +270,23 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_raw_outcome_event ON raw_outcome_events(event_key)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_raw_outcome_event_enquiry ON raw_outcome_events(enquiry_id)")
         _store_outcome_history(conn, conn.execute("SELECT * FROM raw_outcomes").fetchall())
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS outcome_rubric_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            enquiry_id TEXT NOT NULL,
+            event_time TEXT NOT NULL,
+            claimed_label TEXT NOT NULL,
+            evaluated_label TEXT NOT NULL,
+            claimed_maturity_state TEXT,
+            evaluated_maturity_state TEXT NOT NULL,
+            workflow_state TEXT,
+            observer_coverage TEXT,
+            elapsed_days REAL,
+            reason TEXT NOT NULL,
+            audited_at TEXT NOT NULL,
+            UNIQUE(enquiry_id, event_time, claimed_label, evaluated_label, evaluated_maturity_state, reason)
+        )
+    """)
     conn.commit()
 
 
@@ -235,6 +391,7 @@ def validate_and_load() -> None:
 
     # Kiểm tra & lọc các dòng outcome hợp lệ
     valid_out_rows = []
+    outcome_row_hints: dict[tuple[str, str, str], tuple[str | None, bool]] = {}
     quarantine_outcome_rows = []
     for _, row in out_df.iterrows():
         r = row.to_dict()
@@ -280,6 +437,11 @@ def validate_and_load() -> None:
             r["quarantine_reason"] = "; ".join(reasons)
             quarantine_outcome_rows.append(r)
             continue
+
+        crm_stage_raw = str(r.get("crm_stage", "")).strip() or None
+        ev_chk_raw = str(r.get("evidence_checklist_passed", "")).strip()
+        explicit_ev_ok = _parse_bool_flag(ev_chk_raw) if ev_chk_raw else True
+        outcome_row_hints[(enq_id, event_time_iso, recorded_at_iso or "")] = (crm_stage_raw, explicit_ev_ok)
 
         valid_out_rows.append((
             enq_id,
@@ -335,6 +497,18 @@ def validate_and_load() -> None:
                 """,
                 sorted(valid_enq_rows, key=lambda row: row[5]),
             )
+            valid_out_rows, rubric_audit_rows = _enforce_outcome_rubric(conn, valid_out_rows, outcome_row_hints)
+            if rubric_audit_rows:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO outcome_rubric_audit_logs (
+                        enquiry_id, event_time, claimed_label, evaluated_label,
+                        claimed_maturity_state, evaluated_maturity_state,
+                        workflow_state, observer_coverage, elapsed_days, reason, audited_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rubric_audit_rows,
+                )
             _store_outcome_history(conn, valid_out_rows)
             conn.executemany(
                 """

@@ -388,12 +388,17 @@ def test_raw_outcomes_out_of_order_when_recorded_at_empty(tmp_path, monkeypatch)
         "spec_completeness": "Full",
         "workflow_state": "New",
     }])
-    # Lần 1: nạp bản mới có recorded_at = t_new, label = POSITIVE
+    # Lần 1: nạp bản mới có recorded_at = t_new, đủ 3/3 rubric + evidence -> label = POSITIVE
     _write_csv(out_csv, [{
         "enquiry_id": "SN-OUT-1",
-        "event_type": "Observation_Ended",
+        "event_type": "QUALIFICATION_CONFIRMED",
         "event_time": t_new,
         "recorded_at": t_new,
+        "qualification_evidence": "Business need + product fit + agreed next step documented",
+        "business_need_confirmed": "Yes",
+        "product_fit_confirmed": "Yes",
+        "agreed_next_step_confirmed": "Yes",
+        "observer_coverage": "Complete",
         "maturity_state": "MATURE",
         "label": "POSITIVE",
         "observation_window_days": 60,
@@ -407,6 +412,11 @@ def test_raw_outcomes_out_of_order_when_recorded_at_empty(tmp_path, monkeypatch)
         "event_type": "Observation_Ended",
         "event_time": t_old,
         "recorded_at": "",
+        "qualification_evidence": "No qualifying event",
+        "business_need_confirmed": "No",
+        "product_fit_confirmed": "No",
+        "agreed_next_step_confirmed": "No",
+        "observer_coverage": "Complete",
         "maturity_state": "MATURE",
         "label": "NEGATIVE",
         "observation_window_days": 60,

@@ -178,10 +178,12 @@ def get_pipeline_status(
     clean_enq_count = 0
     merge_count = 0
     steward_count = 0
+    steward_decisions_count = 0
     blocked_count = 0
     label_counts: dict[str, int] = {}
     merge_preview: list[dict[str, Any]] = []
     steward_preview: list[dict[str, Any]] = []
+    steward_decisions_preview: list[dict[str, Any]] = []
     blocked_preview: list[dict[str, Any]] = []
 
     if db_path.exists():
@@ -229,6 +231,21 @@ def get_pipeline_status(
                         SELECT enquiry_id_a, enquiry_id_b, account_key,
                                product_family, conflict_reason, status, created_at
                         FROM steward_review_queue
+                        ORDER BY id DESC
+                        LIMIT 15
+                        """
+                    ).fetchall()
+                ]
+
+            steward_decisions_count = _count_table(conn, "steward_merge_decisions")
+            if steward_decisions_count > 0:
+                steward_decisions_preview = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT enquiry_id_a, enquiry_id_b, decision,
+                               reason, decided_by, decided_at
+                        FROM steward_merge_decisions
                         ORDER BY id DESC
                         LIMIT 15
                         """
@@ -291,6 +308,8 @@ def get_pipeline_status(
             "merge_audit_preview": merge_preview,
             "steward_review_count": steward_count,
             "steward_review_preview": steward_preview,
+            "steward_decisions_count": steward_decisions_count,
+            "steward_decisions_preview": steward_decisions_preview,
         },
         "quarantine": {
             "enquiries_count": q_enq_count,
@@ -542,6 +561,76 @@ def trigger_pipeline_deduplicate(
         detail=f"raw={summary['raw_count']}, clean={summary['clean_count']}, merged={summary['merged_count']}",
     )
     return summary
+
+
+@router.post("/api/v1/pipeline/steward/decision")
+def submit_steward_merge_decision(
+    payload: dict[str, Any] = Body(...),
+    auth: AuthContext | None = Depends(
+        require_roles({"DATA_STEWARD", "ADMINISTRATOR"}, enforce_flag_fn=is_rbac_enforced_on_v1)
+    ),
+) -> dict[str, Any]:
+    """DAT 01 / Annex B: Data Steward xác nhận MERGE hoặc KEEP_SEPARATE cho cặp hồ sơ nghi vấn và tự chạy lại dedup."""
+    db_path = get_db_path()
+    if not db_path.exists():
+        raise HTTPException(status_code=400, detail="Chưa có cơ sở dữ liệu; hãy chạy Nạp CSV trước.")
+
+    id_a = str(payload.get("enquiry_id_a") or "").strip()
+    id_b = str(payload.get("enquiry_id_b") or "").strip()
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        has_raw = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='raw_enquiries'"
+        ).fetchone()
+        if not has_raw:
+            raise HTTPException(status_code=400, detail="Bảng raw_enquiries chưa tồn tại; hãy chạy Nạp CSV trước.")
+        if id_a and id_b and id_a != id_b:
+            found_ids = {
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT enquiry_id FROM raw_enquiries WHERE enquiry_id IN (?, ?)",
+                    (id_a, id_b),
+                ).fetchall()
+            }
+            missing = [eid for eid in (id_a, id_b) if eid not in found_ids]
+            if missing:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Không tìm thấy enquiry_id trong raw_enquiries: {', '.join(missing)}.",
+                )
+
+    decided_by = auth.user_id if auth else "DATA_STEWARD"
+    try:
+        saved = deduplicator.record_steward_merge_decision(
+            db_path=db_path,
+            enquiry_id_a=id_a,
+            enquiry_id_b=id_b,
+            decision=str(payload.get("decision") or ""),
+            reason=str(payload.get("reason") or ""),
+            decided_by=decided_by,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    summary = deduplicator.deduplicate_enquiries(db_path=db_path)
+    record_security_audit_log(
+        db_path,
+        event_type="PIPELINE_STEWARD_DECISION",
+        user_id=decided_by,
+        role=auth.role if auth else "DATA_STEWARD",
+        endpoint="/api/v1/pipeline/steward/decision",
+        status_code=200,
+        detail=(
+            f"pair=({saved['enquiry_id_a']},{saved['enquiry_id_b']}), "
+            f"decision={saved['decision']}, reason={saved['reason']}, "
+            f"clean={summary['clean_count']}, merged={summary['merged_count']}, "
+            f"steward_review={summary['steward_review_count']}"
+        ),
+    )
+    return {
+        "status": "OK",
+        "decision": saved,
+        "deduplication": summary,
+    }
 
 
 @router.post("/api/v1/dev-sandbox/generate-synthetic")

@@ -52,7 +52,7 @@ def evaluate_60d_outcome_label(
 
     all_three = bool(business_need_confirmed and product_fit_confirmed and agreed_next_step_confirmed)
 
-    if all_three and evidence_checklist_passed and elapsed_days <= MATURE_HORIZON_DAYS:
+    if all_three and evidence_checklist_passed and 0 <= elapsed_days <= MATURE_HORIZON_DAYS:
         return {
             "label": "POSITIVE",
             "maturity_state": "MATURE",
@@ -85,7 +85,9 @@ def evaluate_60d_outcome_label(
         }
 
     reason = "Immature horizon (< 60 days) without full evidenced qualification"
-    if crm_stage and crm_stage.strip().lower() == "qualified" and not evidence_checklist_passed:
+    if elapsed_days < 0:
+        reason = "Observation time precedes t0_time; cannot qualify as POSITIVE"
+    elif crm_stage and crm_stage.strip().lower() == "qualified" and not evidence_checklist_passed:
         reason = "CRM stage Qualified rejected as POSITIVE because evidence_checklist_passed=False"
 
     return {

@@ -12,6 +12,13 @@ import pandas as pd
 VN_TZ = timezone(timedelta(hours=7))
 WINDOW_DAYS = 60
 INACTIVE_STATES = {"closed", "withdrawn"}
+VALID_STEWARD_DECISIONS = {"MERGE", "KEEP_SEPARATE"}
+
+
+def _normalize_pair(enquiry_id_a: Any, enquiry_id_b: Any) -> tuple[str, str]:
+    a = str(enquiry_id_a or "").strip()
+    b = str(enquiry_id_b or "").strip()
+    return (a, b) if a <= b else (b, a)
 
 
 def _default_db_path() -> str:
@@ -109,8 +116,200 @@ def _detect_cluster_conflict(items: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def _merge_cluster(
+    items: list[dict[str, Any]],
+    acct: str,
+    prod: str,
+    proj: str | None,
+    columns: list[str],
+    now_iso: str,
+    merge_reason_builder,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    ordered = sorted(
+        items,
+        key=lambda r: (_parse_iso(r.get("t0_time")), str(r.get("enquiry_id") or "")),
+    )
+    canonical = dict(ordered[0])
+    latest_item = max(
+        ordered,
+        key=lambda r: (_parse_iso_min(r.get("extraction_time")), str(r.get("enquiry_id") or "")),
+    )
+    if not _is_empty(latest_item.get("extraction_time")):
+        canonical["extraction_time"] = latest_item.get("extraction_time")
+    if not _is_empty(latest_item.get("workflow_state")):
+        canonical["workflow_state"] = latest_item.get("workflow_state")
+    if "current_due_date" in columns:
+        canonical["current_due_date"] = latest_item.get("current_due_date")
+
+    if any(
+        str(item.get("workflow_state") or "").strip().casefold().replace(" ", "_")
+        == "restricted_contact"
+        for item in ordered
+    ):
+        canonical["workflow_state"] = "restricted_contact"
+
+    effective_proj = proj if proj else next(
+        (
+            str(r.get("project_ref_code") or "").strip()
+            for r in ordered
+            if not _is_empty(r.get("project_ref_code"))
+        ),
+        None,
+    )
+
+    cluster_audits: list[dict[str, Any]] = []
+    for dup in ordered[1:]:
+        urgency = dup.get("current_urgency")
+        if urgency is None or pd.isna(urgency):
+            urgency = dup.get("is_urgent_replacement")
+        if str(urgency or "").strip() == "Urgent":
+            canonical["current_urgency"] = "Urgent"
+
+        canonical_channel = (
+            canonical.get("enquiry_channel_at_t0")
+            if not _is_empty(canonical.get("enquiry_channel_at_t0"))
+            else canonical.get("source")
+        )
+        merged_channel = (
+            dup.get("enquiry_channel_at_t0")
+            if not _is_empty(dup.get("enquiry_channel_at_t0"))
+            else dup.get("source")
+        )
+
+        cluster_audits.append(
+            {
+                "canonical_enquiry_id": canonical["enquiry_id"],
+                "merged_enquiry_id": dup["enquiry_id"],
+                "surviving_enquiry_id": canonical["enquiry_id"],
+                "duplicate_enquiry_id": dup["enquiry_id"],
+                "account_key": acct,
+                "product_family": prod,
+                "project_ref_code": effective_proj,
+                "canonical_channel": canonical_channel,
+                "merged_channel": merged_channel,
+                "canonical_t0_time": canonical["t0_time"],
+                "merged_t0_time": dup["t0_time"],
+                "merged_at": now_iso,
+                "merge_reason": merge_reason_builder(canonical, dup),
+            }
+        )
+    return canonical, cluster_audits
+
+
+def _resolve_uncertain_cluster(
+    cluster_items: list[dict[str, Any]],
+    acct: str,
+    prod: str,
+    proj: str | None,
+    conflict_reason: str,
+    columns: list[str],
+    now_iso: str,
+    decisions_map: dict[tuple[str, str], dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    n = len(cluster_items)
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i in range(n):
+        id_i = str(cluster_items[i].get("enquiry_id") or "").strip()
+        for j in range(i + 1, n):
+            id_j = str(cluster_items[j].get("enquiry_id") or "").strip()
+            meta = decisions_map.get(_normalize_pair(id_i, id_j))
+            if meta and meta.get("decision") == "MERGE":
+                union(i, j)
+
+    comp_map: dict[int, list[dict[str, Any]]] = {}
+    for idx, row in enumerate(cluster_items):
+        comp_map.setdefault(find(idx), []).append(row)
+
+    components = [
+        sorted(comp, key=lambda r: (_parse_iso(r.get("t0_time")), str(r.get("enquiry_id") or "")))
+        for comp in comp_map.values()
+    ]
+    components.sort(
+        key=lambda comp: (_parse_iso(comp[0].get("t0_time")), str(comp[0].get("enquiry_id") or ""))
+    )
+
+    clean_out: list[dict[str, Any]] = []
+    audit_out: list[dict[str, Any]] = []
+    steward_out: list[dict[str, Any]] = []
+
+    for comp in components:
+        if len(comp) == 1:
+            clean_out.append(dict(comp[0]))
+            continue
+
+        comp_ids = [str(r.get("enquiry_id") or "").strip() for r in comp]
+
+        def _steward_reason(canonical: dict[str, Any], dup: dict[str, Any]) -> str:
+            c_id = str(canonical.get("enquiry_id") or "").strip()
+            d_id = str(dup.get("enquiry_id") or "").strip()
+            meta = decisions_map.get(_normalize_pair(c_id, d_id))
+            if not meta or meta.get("decision") != "MERGE":
+                for other_id in comp_ids:
+                    if other_id != d_id:
+                        cand = decisions_map.get(_normalize_pair(d_id, other_id))
+                        if cand and cand.get("decision") == "MERGE":
+                            meta = cand
+                            break
+            decided_by = (meta or {}).get("decided_by") or "DATA_STEWARD"
+            reason = (meta or {}).get("reason") or "Steward confirmed duplicate"
+            return (
+                f"Steward confirmed MERGE by {decided_by} ({reason}) "
+                f"into canonical {canonical['enquiry_id']} "
+                f"(preserved earliest t0: {canonical['t0_time']})"
+            )
+
+        canonical, comp_audits = _merge_cluster(
+            comp, acct, prod, proj, columns, now_iso, _steward_reason
+        )
+        clean_out.append(canonical)
+        audit_out.extend(comp_audits)
+
+    if len(components) > 1:
+        anchor_comp = components[0]
+        anchor_id = str(anchor_comp[0].get("enquiry_id") or "")
+        for other_comp in components[1:]:
+            kept_separate = False
+            for a_row in anchor_comp:
+                a_id = str(a_row.get("enquiry_id") or "").strip()
+                for b_row in other_comp:
+                    b_id = str(b_row.get("enquiry_id") or "").strip()
+                    meta = decisions_map.get(_normalize_pair(a_id, b_id))
+                    if meta and meta.get("decision") == "KEEP_SEPARATE":
+                        kept_separate = True
+                        break
+                if kept_separate:
+                    break
+            if not kept_separate:
+                steward_out.append(
+                    {
+                        "enquiry_id_a": anchor_id,
+                        "enquiry_id_b": str(other_comp[0].get("enquiry_id") or ""),
+                        "account_key": acct,
+                        "product_family": prod,
+                        "conflict_reason": conflict_reason,
+                        "status": "DATA_STEWARD",
+                        "created_at": now_iso,
+                    }
+                )
+
+    return clean_out, audit_out, steward_out
+
+
 def deduplicate_dataframe_with_steward(
     raw_df: pd.DataFrame,
+    steward_decisions: dict[tuple[str, str], dict[str, Any]] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     Hợp nhất định danh đa kênh (PLPT-15 + CF-09):
@@ -187,6 +386,13 @@ def deduplicate_dataframe_with_steward(
     audit_rows: list[dict[str, Any]] = []
     steward_rows: list[dict[str, Any]] = []
     now_iso = datetime.now(VN_TZ).isoformat(timespec="seconds")
+    decisions_map: dict[tuple[str, str], dict[str, Any]] = {}
+    if steward_decisions:
+        for (id_a, id_b), meta in steward_decisions.items():
+            decisions_map[_normalize_pair(id_a, id_b)] = {
+                **meta,
+                "decision": str(meta.get("decision") or "").strip().upper(),
+            }
 
     for (acct, prod), group_items in acct_prod_groups.items():
         windows = _split_60d_windows(group_items)
@@ -204,23 +410,21 @@ def deduplicate_dataframe_with_steward(
             has_non_empty_proj = any(p != "" for p in proj_values)
             has_empty_proj = any(p == "" for p in proj_values)
 
-            # CF-09: Một bên có project_ref_code, một bên thiếu trong cùng 60 ngày -> DATA_STEWARD
+            # CF-09: Một bên có project_ref_code, một bên thiếu trong cùng 60 ngày -> DATA_STEWARD (hoặc áp quyết định Steward)
             if has_non_empty_proj and has_empty_proj:
-                anchor = window_items[0]
-                for other in window_items[1:]:
-                    steward_rows.append(
-                        {
-                            "enquiry_id_a": str(anchor.get("enquiry_id") or ""),
-                            "enquiry_id_b": str(other.get("enquiry_id") or ""),
-                            "account_key": acct,
-                            "product_family": prod,
-                            "conflict_reason": "Missing project_ref_code on one side within 60-day window",
-                            "status": "DATA_STEWARD",
-                            "created_at": now_iso,
-                        }
-                    )
-                for r in window_items:
-                    clean_records.append(dict(r))
+                c_out, a_out, s_out = _resolve_uncertain_cluster(
+                    window_items,
+                    acct,
+                    prod,
+                    None,
+                    "Missing project_ref_code on one side within 60-day window",
+                    columns,
+                    now_iso,
+                    decisions_map,
+                )
+                clean_records.extend(c_out)
+                audit_rows.extend(a_out)
+                steward_rows.extend(s_out)
                 continue
 
             # Tách theo project_ref_code (nếu khác nhau và đều khác rỗng -> giữ độc lập)
@@ -235,79 +439,35 @@ def deduplicate_dataframe_with_steward(
 
                 conflict_reason = _detect_cluster_conflict(items)
                 if conflict_reason is not None:
-                    anchor = items[0]
-                    for other in items[1:]:
-                        steward_rows.append(
-                            {
-                                "enquiry_id_a": str(anchor.get("enquiry_id") or ""),
-                                "enquiry_id_b": str(other.get("enquiry_id") or ""),
-                                "account_key": acct,
-                                "product_family": prod,
-                                "conflict_reason": conflict_reason,
-                                "status": "DATA_STEWARD",
-                                "created_at": now_iso,
-                            }
-                        )
-                    for r in items:
-                        clean_records.append(dict(r))
+                    c_out, a_out, s_out = _resolve_uncertain_cluster(
+                        items,
+                        acct,
+                        prod,
+                        proj if proj else None,
+                        conflict_reason,
+                        columns,
+                        now_iso,
+                        decisions_map,
+                    )
+                    clean_records.extend(c_out)
+                    audit_rows.extend(a_out)
+                    steward_rows.extend(s_out)
                     continue
 
                 # Không xung đột -> gộp theo CF-07
-                canonical = dict(items[0])
-                latest_item = max(
+                canonical, cluster_audits = _merge_cluster(
                     items,
-                    key=lambda r: (_parse_iso_min(r.get("extraction_time")), str(r.get("enquiry_id") or "")),
+                    acct,
+                    prod,
+                    proj if proj else None,
+                    columns,
+                    now_iso,
+                    lambda c, _d: (
+                        f"Multi-channel duplicate merged into canonical {c['enquiry_id']} "
+                        f"(preserved earliest t0: {c['t0_time']})"
+                    ),
                 )
-                if not _is_empty(latest_item.get("extraction_time")):
-                    canonical["extraction_time"] = latest_item.get("extraction_time")
-                if not _is_empty(latest_item.get("workflow_state")):
-                    canonical["workflow_state"] = latest_item.get("workflow_state")
-                if "current_due_date" in columns:
-                    canonical["current_due_date"] = latest_item.get("current_due_date")
-
-                if any(str(item.get("workflow_state") or "").strip().casefold().replace(" ", "_")
-                       == "restricted_contact" for item in items):
-                    canonical["workflow_state"] = "restricted_contact"
-
-                for dup in items[1:]:
-                    urgency = dup.get("current_urgency")
-                    if urgency is None or pd.isna(urgency):
-                        urgency = dup.get("is_urgent_replacement")
-                    if str(urgency or "").strip() == "Urgent":
-                        canonical["current_urgency"] = "Urgent"
-
-                    canonical_channel = (
-                        canonical.get("enquiry_channel_at_t0")
-                        if not _is_empty(canonical.get("enquiry_channel_at_t0"))
-                        else canonical.get("source")
-                    )
-                    merged_channel = (
-                        dup.get("enquiry_channel_at_t0")
-                        if not _is_empty(dup.get("enquiry_channel_at_t0"))
-                        else dup.get("source")
-                    )
-
-                    audit_rows.append(
-                        {
-                            "canonical_enquiry_id": canonical["enquiry_id"],
-                            "merged_enquiry_id": dup["enquiry_id"],
-                            "surviving_enquiry_id": canonical["enquiry_id"],
-                            "duplicate_enquiry_id": dup["enquiry_id"],
-                            "account_key": acct,
-                            "product_family": prod,
-                            "project_ref_code": proj if proj else None,
-                            "canonical_channel": canonical_channel,
-                            "merged_channel": merged_channel,
-                            "canonical_t0_time": canonical["t0_time"],
-                            "merged_t0_time": dup["t0_time"],
-                            "merged_at": now_iso,
-                            "merge_reason": (
-                                f"Multi-channel duplicate merged into canonical {canonical['enquiry_id']} "
-                                f"(preserved earliest t0: {canonical['t0_time']})"
-                            ),
-                        }
-                    )
-
+                audit_rows.extend(cluster_audits)
                 clean_records.append(canonical)
 
     clean_df = pd.DataFrame(clean_records, columns=columns)
@@ -405,7 +565,105 @@ def init_dedup_tables(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    _ensure_steward_decisions_table(conn)
     conn.commit()
+
+
+def _ensure_steward_decisions_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS steward_merge_decisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            enquiry_id_a TEXT NOT NULL,
+            enquiry_id_b TEXT NOT NULL,
+            decision TEXT NOT NULL CHECK (decision IN ('MERGE', 'KEEP_SEPARATE')),
+            reason TEXT NOT NULL,
+            decided_by TEXT NOT NULL,
+            decided_at TEXT NOT NULL,
+            UNIQUE(enquiry_id_a, enquiry_id_b)
+        )
+        """
+    )
+
+
+def _load_steward_decisions(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[str, Any]]:
+    _ensure_steward_decisions_table(conn)
+    rows = conn.execute(
+        """
+        SELECT enquiry_id_a, enquiry_id_b, decision, reason, decided_by, decided_at
+        FROM steward_merge_decisions
+        """
+    ).fetchall()
+    return {
+        _normalize_pair(r[0], r[1]): {
+            "decision": str(r[2]).strip().upper(),
+            "reason": str(r[3] or "").strip(),
+            "decided_by": str(r[4] or "").strip(),
+            "decided_at": str(r[5] or "").strip(),
+        }
+        for r in rows
+    }
+
+
+def record_steward_merge_decision(
+    db_path: str | Path | None,
+    enquiry_id_a: str,
+    enquiry_id_b: str,
+    decision: str,
+    reason: str,
+    decided_by: str,
+) -> dict[str, Any]:
+    """Lưu bền vững quyết định MERGE / KEEP_SEPARATE của Data Steward theo cặp ID chuẩn hóa."""
+    id_a = str(enquiry_id_a or "").strip()
+    id_b = str(enquiry_id_b or "").strip()
+    if not id_a or not id_b:
+        raise ValueError("enquiry_id_a và enquiry_id_b không được để trống.")
+    if id_a == id_b:
+        raise ValueError("enquiry_id_a và enquiry_id_b phải là 2 hồ sơ khác nhau.")
+
+    norm_decision = str(decision or "").strip().upper()
+    if norm_decision not in VALID_STEWARD_DECISIONS:
+        raise ValueError(
+            f"decision không hợp lệ: {decision!r}. Chỉ chấp nhận {sorted(VALID_STEWARD_DECISIONS)}."
+        )
+
+    norm_reason = str(reason or "").strip()
+    if not norm_reason:
+        raise ValueError("reason không được để trống.")
+
+    norm_decided_by = str(decided_by or "").strip()
+    if not norm_decided_by:
+        raise ValueError("decided_by không được để trống.")
+
+    norm_a, norm_b = _normalize_pair(id_a, id_b)
+    now_iso = datetime.now(VN_TZ).isoformat(timespec="seconds")
+    target_db = str(db_path or _default_db_path())
+
+    with contextlib.closing(sqlite3.connect(target_db)) as conn:
+        with conn:
+            _ensure_steward_decisions_table(conn)
+            conn.execute(
+                """
+                INSERT INTO steward_merge_decisions (
+                    enquiry_id_a, enquiry_id_b, decision, reason, decided_by, decided_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(enquiry_id_a, enquiry_id_b) DO UPDATE SET
+                    decision = excluded.decision,
+                    reason = excluded.reason,
+                    decided_by = excluded.decided_by,
+                    decided_at = excluded.decided_at
+                """,
+                (norm_a, norm_b, norm_decision, norm_reason, norm_decided_by, now_iso),
+            )
+
+    return {
+        "enquiry_id_a": norm_a,
+        "enquiry_id_b": norm_b,
+        "decision": norm_decision,
+        "reason": norm_reason,
+        "decided_by": norm_decided_by,
+        "decided_at": now_iso,
+    }
 
 
 def deduplicate_enquiries(db_path: str | Path | None = None) -> dict[str, Any]:
@@ -422,7 +680,11 @@ def deduplicate_enquiries(db_path: str | Path | None = None) -> dict[str, Any]:
             raw_columns = {row[1] for row in conn.execute("PRAGMA table_info(raw_enquiries)")}
             where = "WHERE quarantined_at IS NULL" if "quarantined_at" in raw_columns else ""
             raw_df = pd.read_sql_query(f"SELECT * FROM raw_enquiries {where}", conn)
-            clean_df, merge_logs_df, steward_df = deduplicate_dataframe_with_steward(raw_df)
+            steward_decisions = _load_steward_decisions(conn)
+            clean_df, merge_logs_df, steward_df = deduplicate_dataframe_with_steward(
+                raw_df,
+                steward_decisions=steward_decisions,
+            )
 
             table_cols = [
                 row[1] for row in conn.execute("PRAGMA table_info(clean_enquiries)").fetchall()

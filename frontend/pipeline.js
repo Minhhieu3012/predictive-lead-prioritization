@@ -48,6 +48,112 @@ function renderSimpleTable(tbodyId, rows, cols, emptyText) {
   tbody.appendChild(frag);
 }
 
+function canSubmitStewardDecision() {
+  const sess = typeof getSession === "function" ? getSession() : null;
+  return Boolean(sess && (sess.role === "DATA_STEWARD" || sess.role === "ADMINISTRATOR"));
+}
+
+async function handleStewardDecision(enquiryIdA, enquiryIdB, decision, triggerBtn) {
+  if (!canSubmitStewardDecision()) {
+    setPipelineBanner("err", "Chỉ vai trò DATA_STEWARD hoặc ADMINISTRATOR mới được xác nhận gộp hồ sơ.");
+    return;
+  }
+  const label = decision === "MERGE" ? "Gộp (MERGE)" : "Giữ riêng (KEEP_SEPARATE)";
+  const rawReason = window.prompt(`Nhập lý do ngắn cho quyết định ${label} (${enquiryIdA} / ${enquiryIdB}):`, "");
+  if (rawReason === null) return;
+  const reason = rawReason.trim();
+  if (!reason) {
+    setPipelineBanner("err", "Vui lòng nhập lý do ngắn trước khi xác nhận quyết định Data Steward.");
+    return;
+  }
+
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const res = await apiFetch("/api/v1/pipeline/steward/decision", {
+      method: "POST",
+      body: JSON.stringify({
+        enquiry_id_a: enquiryIdA,
+        enquiry_id_b: enquiryIdB,
+        decision,
+        reason,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setPipelineBanner("err", `HTTP ${res.status}: ${data.detail || "Không lưu được quyết định Data Steward."}`);
+      return;
+    }
+    const dedup = data.deduplication || {};
+    setPipelineBanner(
+      "ok",
+      `Đã lưu ${data.decision.decision} (${data.decision.enquiry_id_a} / ${data.decision.enquiry_id_b}): clean=${dedup.clean_count}, merged=${dedup.merged_count}, steward_review=${dedup.steward_review_count}.`
+    );
+    await loadPipelineConsole();
+  } catch (err) {
+    if (String(err.message) !== "HTTP 401" && String(err.message) !== "Unauthorized") {
+      setPipelineBanner("err", `Lỗi gửi quyết định Data Steward: ${err.message}`);
+    }
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
+}
+
+function renderStewardReviewTable(rows) {
+  const tbody = document.getElementById("pipe-steward-body");
+  if (!tbody) return;
+  tbody.replaceChildren();
+  const cols = ["enquiry_id_a", "enquiry_id_b", "account_key", "product_family", "conflict_reason", "status"];
+  if (!rows || rows.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = cols.length + 1;
+    td.textContent = "Không có ca xung đột cần Data Steward rà soát (0 xung đột trên dữ liệu hiện tại).";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  const allowed = canSubmitStewardDecision();
+  const frag = document.createDocumentFragment();
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    for (const c of cols) {
+      const td = document.createElement("td");
+      td.textContent = String(r[c] ?? "");
+      tr.appendChild(td);
+    }
+    const actionTd = document.createElement("td");
+    const mergeBtn = document.createElement("button");
+    mergeBtn.type = "button";
+    mergeBtn.className = "btn-primary btn-sm";
+    mergeBtn.textContent = "Gộp (MERGE)";
+    mergeBtn.disabled = !allowed;
+    mergeBtn.title = allowed
+      ? "Xác nhận gộp 2 hồ sơ thành 1 bản ghi sạch"
+      : "Chỉ DATA_STEWARD hoặc ADMINISTRATOR mới có quyền thao tác";
+    mergeBtn.addEventListener("click", () =>
+      handleStewardDecision(r.enquiry_id_a, r.enquiry_id_b, "MERGE", mergeBtn)
+    );
+
+    const keepBtn = document.createElement("button");
+    keepBtn.type = "button";
+    keepBtn.className = "btn-secondary btn-sm";
+    keepBtn.textContent = "Giữ riêng (KEEP_SEPARATE)";
+    keepBtn.disabled = !allowed;
+    keepBtn.title = allowed
+      ? "Xác nhận giữ độc lập 2 hồ sơ"
+      : "Chỉ DATA_STEWARD hoặc ADMINISTRATOR mới có quyền thao tác";
+    keepBtn.addEventListener("click", () =>
+      handleStewardDecision(r.enquiry_id_a, r.enquiry_id_b, "KEEP_SEPARATE", keepBtn)
+    );
+
+    actionTd.append(mergeBtn, document.createTextNode(" "), keepBtn);
+    tr.appendChild(actionTd);
+    frag.appendChild(tr);
+  }
+  tbody.appendChild(frag);
+}
+
 async function loadPipelineConsole() {
   const queueCard = document.getElementById("queue-card");
   const monPanel = document.getElementById("monitoring-panel");
@@ -106,7 +212,7 @@ async function loadPipelineConsole() {
     // PLPT-15 Dedup KPIs
     const d = data.deduplication;
     document.getElementById("pipe-dedup-summary").textContent =
-      `raw=${d.raw_count} | clean=${d.clean_count} | merged=${d.merged_count} | steward_review=${d.steward_review_count}`;
+      `raw=${d.raw_count} | clean=${d.clean_count} | merged=${d.merged_count} | steward_review=${d.steward_review_count} | steward_decisions=${d.steward_decisions_count ?? 0}`;
     const mathBadge = document.getElementById("pipe-dedup-math");
     mathBadge.textContent = d.math_check_ok ? "raw - clean == merged (ĐẠT)" : "Chưa gộp / lệch đối soát";
     mathBadge.className = `badge ${d.math_check_ok ? "badge-ok" : "badge-warn"}`;
@@ -118,11 +224,13 @@ async function loadPipelineConsole() {
       "Chưa có bản ghi trong merge_audit_log."
     );
 
+    renderStewardReviewTable(d.steward_review_preview);
+
     renderSimpleTable(
-      "pipe-steward-body",
-      d.steward_review_preview,
-      ["enquiry_id_a", "enquiry_id_b", "account_key", "product_family", "conflict_reason", "status"],
-      "Không có ca xung đột cần Data Steward rà soát (0 xung đột trên dữ liệu hiện tại)."
+      "pipe-steward-decisions-body",
+      d.steward_decisions_preview || [],
+      ["enquiry_id_a", "enquiry_id_b", "decision", "reason", "decided_by", "decided_at"],
+      "Chưa có quyết định Data Steward nào được ghi nhận."
     );
 
     // PLPT-17 Freshness & Blocked Accounts

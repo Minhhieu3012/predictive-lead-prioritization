@@ -200,8 +200,15 @@
           <details class="pipe-details">
             <summary>Xem bảng steward_review_queue (CF-09)</summary>
             <table>
-              <thead><tr><th>enquiry_id_a</th><th>enquiry_id_b</th><th>account_key</th><th>product_family</th><th>conflict_reason</th><th>status</th></tr></thead>
+              <thead><tr><th>enquiry_id_a</th><th>enquiry_id_b</th><th>account_key</th><th>product_family</th><th>conflict_reason</th><th>status</th><th>Hành động</th></tr></thead>
               <tbody id="pipe-steward-body"></tbody>
+            </table>
+          </details>
+          <details class="pipe-details">
+            <summary>Xem lịch sử quyết định Data Steward (steward_merge_decisions)</summary>
+            <table>
+              <thead><tr><th>enquiry_id_a</th><th>enquiry_id_b</th><th>decision</th><th>reason</th><th>decided_by</th><th>decided_at</th></tr></thead>
+              <tbody id="pipe-steward-decisions-body"></tbody>
             </table>
           </details>
         </div>

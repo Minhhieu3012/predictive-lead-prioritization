@@ -258,6 +258,14 @@ def serve_workspace_sprint5_js() -> FileResponse:
     return FileResponse(js_path, media_type="application/javascript; charset=utf-8")
 
 
+@app.get("/songnhat-logo.png", include_in_schema=False)
+def serve_workspace_logo() -> FileResponse:
+    logo_path = FRONTEND_DIR / "songnhat-logo.png"
+    if not logo_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy frontend/songnhat-logo.png.")
+    return FileResponse(logo_path, media_type="image/png")
+
+
 from src.api.gate_g1_routes import router as gate_g1_router
 from src.api.pipeline_routes import router as pipeline_router
 from src.api.sprint4_routes import router as sprint4_router

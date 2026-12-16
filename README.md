@@ -83,6 +83,7 @@ predictive-lead-prioritization/
 │   ├── gate_g1.js                          # Bảng điều khiển trực quan Sprint 3 (Pre-t0, ML Train, Gate G1, 40 CF)
 │   ├── sprint4.js                          # Bảng điều khiển trực quan Sprint 4 (RBAC, Incident 4h, Shadow, Pilot 20BD)
 │   ├── sprint5.js                          # Bảng điều khiển trực quan Sprint 5 (OPS 07, SEC 08, OPS 08, Gate G3/G4)
+│   ├── songnhat-logo.png                   # Logo thương hiệu Song Nhật (favicon, Login & Top Bar)
 │   └── styles.css
 ├── scripts/
 │   ├── dev/                                # [SYNTHETIC_ONLY] Chỉ sinh dữ liệu giả lập kiểm thử, KHÔNG dùng cho dữ liệu thật

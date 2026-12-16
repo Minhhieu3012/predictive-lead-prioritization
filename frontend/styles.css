@@ -601,6 +601,25 @@ code {
   height: 20px;
 }
 
+.brand-logo {
+  display: block;
+  width: 46px;
+  height: 40px;
+  padding: 2px;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--p-white);
+  flex-shrink: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.brand-logo-login {
+  width: 52px;
+  height: 46px;
+  border-radius: var(--radius-lg);
+}
+
 .brand-text {
   display: flex;
   flex-direction: column;

@@ -208,3 +208,195 @@ def test_tier0_urgent_sla_overdue_negative_days():
     assert result["priority_tier"] == "TIER_0"
 
 
+def test_accented_vietnamese_reasons_and_no_unaccented_strings():
+    unaccented_banned = (
+        "Han hop dong",
+        "Nhom san pham",
+        "Thong so ky thuat",
+        "Tuoi ho so",
+        "Thay the khan cap",
+        "Yeu cau bao gia",
+    )
+    scenarios = [
+        make_enquiry(
+            product_family="Drive_BienTan",
+            spec_completeness="Full",
+            t0_time=(NOW - timedelta(days=8)).isoformat(),
+            contract_due_date=(NOW.date() + timedelta(days=10)).isoformat(),
+        ),
+        make_enquiry(
+            product_family="Transmission_HopSo",
+            spec_completeness="Partial",
+            t0_time=(NOW - timedelta(days=4)).isoformat(),
+            contract_due_date=(NOW.date() + timedelta(days=3)).isoformat(),
+        ),
+        make_enquiry(
+            product_family="Other_Unknown",
+            spec_completeness="Minimal",
+            is_urgent_replacement="Urgent",
+            t0_time=(NOW - timedelta(hours=6)).isoformat(),
+            contract_due_date=None,
+        ),
+        make_enquiry(
+            product_family="Motor_DongCo",
+            spec_completeness="Full",
+            t0_time=(NOW - timedelta(days=2)).isoformat(),
+            contract_due_date=(NOW.date() - timedelta(days=3)).isoformat(),
+        ),
+        make_enquiry(
+            product_family="Industrial Pump",
+            spec_completeness="Full",
+            t0_time=(NOW - timedelta(days=2)).isoformat(),
+            contract_due_date=(NOW.date() + timedelta(days=7)).isoformat(),
+        ),
+    ]
+
+    for enq in scenarios:
+        res = calculate_rules_score(enq, now=NOW)
+        _, tier0_reasons = is_tier0_urgent(enq, now=NOW)
+        all_texts = list(res["reasons"]) + [c["reason"] for c in res["top_contributors"]] + list(tier0_reasons)
+        for text in all_texts:
+            for banned in unaccented_banned:
+                assert banned not in text, f"Found unaccented '{banned}' in '{text}'"
+
+    # Verify specific display labels & raw permitted_value preserved
+    drive_res = calculate_rules_score(scenarios[0], now=NOW)
+    prod_tc = [c for c in drive_res["top_contributors"] if c["factor"] == "product_fit"][0]
+    assert prod_tc["permitted_value"] == "Drive_BienTan"
+    assert prod_tc["reason"] == "Nhóm sản phẩm chủ lực: Biến tần (Drive_BienTan) (+30đ)"
+    assert "Thông số kỹ thuật đầy đủ (+25đ)" in drive_res["reasons"]
+    assert "Hồ sơ chờ xử lý 8 ngày (≥ 7 ngày) (+20đ)" in drive_res["reasons"]
+
+    urg_flag, urg_reasons = is_tier0_urgent(scenarios[2], now=NOW)
+    assert urg_flag is True
+    assert urg_reasons == ["Thay thế khẩn cấp (Urgent Replacement)"]
+
+
+def test_tier0_overdue_eliminates_duplicate_contract_due_date():
+    from src.services.queue_service import _build_contributing_factors
+
+    enquiry = make_enquiry(
+        product_family="Motor_DongCo",
+        spec_completeness="Full",
+        is_urgent_replacement="Normal",
+        t0_time=(NOW - timedelta(days=8)).isoformat(),
+        contract_due_date=(NOW.date() - timedelta(days=2)).isoformat(),
+    )
+    result = calculate_rules_score(enquiry, now=NOW)
+
+    assert len(result["reasons"]) == 3
+    assert result["reasons"][0] == "[TIER 0] Hạn hợp đồng đã quá hạn 2 ngày (+25đ)"
+    # Only one reason should reference Hạn hợp đồng
+    assert sum(1 for r in result["reasons"] if "Hạn hợp đồng" in r) == 1
+    # Third slot freed for spec_completeness
+    assert "Thông số kỹ thuật đầy đủ (+25đ)" in result["reasons"]
+
+    factors = _build_contributing_factors(result, enquiry)
+    assert 1 <= len(factors) <= 3
+    features = [f["feature"] for f in factors]
+    assert features.count("contract_due_date") == 1
+    assert len(features) == len(set(features))
+    assert "spec_completeness" in features
+
+
+def test_tier0_urgent_replacement_and_due_date_distinct_factors():
+    from src.services.queue_service import _build_contributing_factors
+
+    enquiry = make_enquiry(
+        product_family="Drive_BienTan",
+        spec_completeness="Full",
+        is_urgent_replacement="Urgent",
+        t0_time=(NOW - timedelta(days=5)).isoformat(),
+        contract_due_date=(NOW.date() + timedelta(days=2)).isoformat(),
+    )
+    result = calculate_rules_score(enquiry, now=NOW)
+    factors = _build_contributing_factors(result, enquiry)
+
+    assert len(factors) == 3
+    features = [f["feature"] for f in factors]
+    assert features == ["is_urgent_replacement", "contract_due_date", "product_family"]
+    assert factors[0]["factor"] == "[TIER 0] Thay thế khẩn cấp (Urgent Replacement)"
+    assert factors[1]["factor"] == "[TIER 0] Hạn hợp đồng gấp (còn 2 ngày) (+20đ)"
+
+
+def test_score_breakdown_structure_sum_and_rbac_redaction():
+    from src.services.queue_service import _format_workspace_item
+
+    enquiry = make_enquiry(
+        product_family="Transmission_HopSo",
+        spec_completeness="Partial",
+        t0_time=(NOW - timedelta(days=4)).isoformat(),
+        contract_due_date=(NOW.date() + timedelta(days=3)).isoformat(),
+    )
+    result = calculate_rules_score(enquiry, now=NOW)
+    breakdown = result["score_breakdown"]
+
+    assert [item["key"] for item in breakdown] == [
+        "product_fit",
+        "spec_completeness",
+        "sla_urgency",
+        "enquiry_age",
+    ]
+    assert [item["label"] for item in breakdown] == [
+        "Sản phẩm",
+        "Thông số",
+        "Hạn HĐ",
+        "Tuổi hồ sơ",
+    ]
+    assert [item["max_points"] for item in breakdown] == [30, 25, 25, 20]
+    assert [item["points"] for item in breakdown] == [30, 15, 20, 15]
+    assert min(100, sum(item["points"] for item in breakdown)) == result["rules_score"]
+
+    # Workspace formatting: visible when include_explanations=True, redacted to [] when False
+    visible_item = _format_workspace_item(
+        result,
+        enquiry,
+        source_age_hours=1.0,
+        scoring_mode=RULES_LABEL,
+        cohort_id="2026-11-14",
+        overridden_enquiries=set(),
+        include_explanations=True,
+    )
+    assert visible_item["score_breakdown"] == breakdown
+
+    redacted_item = _format_workspace_item(
+        result,
+        enquiry,
+        source_age_hours=1.0,
+        scoring_mode=RULES_LABEL,
+        cohort_id="2026-11-14",
+        overridden_enquiries=set(),
+        include_explanations=False,
+    )
+    assert redacted_item["score_breakdown"] == []
+    assert redacted_item["contributing_factors"] == []
+    assert redacted_item["reasons"] == []
+    assert redacted_item["explanations_redacted"] is True
+
+
+def test_vn_query_filter_does_not_false_match_hop_dong_con():
+    from src.services.queue_service import _filter_by_vn_query
+
+    items = [
+        {
+            "enquiry_id": "SN-0001",
+            "account_key": "ACCT-0001",
+            "product_family": "Motor_DongCo",
+            "reasons": ["Nhóm sản phẩm chủ lực: Động cơ điện (Motor_DongCo) (+30đ)"],
+        },
+        {
+            "enquiry_id": "SN-0002",
+            "account_key": "ACCT-0002",
+            "product_family": "Drive_BienTan",
+            "reasons": [
+                "Nhóm sản phẩm chủ lực: Biến tần (Drive_BienTan) (+30đ)",
+                "Hạn hợp đồng còn 15 ngày (> 7 ngày) (+5đ)",
+            ],
+        },
+    ]
+    matched = _filter_by_vn_query(items, "dong co")
+    assert [x["enquiry_id"] for x in matched] == ["SN-0001"]
+
+
+
+

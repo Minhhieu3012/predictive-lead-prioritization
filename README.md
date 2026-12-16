@@ -4,8 +4,8 @@
 
 Hệ thống hỗ trợ điều phối và xếp hạng ưu tiên yêu cầu hỏi mua hàng B2B (động cơ điện, biến tần, hộp số) cho doanh nghiệp **Song Nhật** (`songnhat.com.vn`), thiết kế theo chuẩn **Production ML / MLOps có quản trị rủi ro (Rules-First Baseline + Conditional Predictive ML sau Gate G1)** đối chiếu toàn bộ 14 phần và Phụ lục A–G của RFP SongNhat.
 
-- **Phiên bản bàn giao:** `v1.1.0-handover` (kế thừa `v1.0.0-handover`, hoàn tất nâng cấp kiểm soát kỹ thuật Đợt 1–4) · **Jira Workspace:** [PLPT Backlog](https://mjnkhieu3012.atlassian.net/jira/software/projects/PLPT/boards/34/backlog)
-- **Ngôn ngữ & Stack lõi (`0 VND` license):** Python 3.11+, FastAPI, Pandas, NumPy, SciPy, SQLite WAL (`data/songnhat.db`), Vanilla HTML/JS Workspace, Pytest (`201` bài test tự động + `40/40` Control Fixtures).
+- **Phiên bản bàn giao:** `v1.2.0-handover` (đóng băng mã nguồn sau nâng cấp kiểm soát RFP Đợt 1–4 và tối ưu UX/UI B2B Sales Workspace Light/Dark) · **Jira Workspace:** [PLPT Backlog](https://mjnkhieu3012.atlassian.net/jira/software/projects/PLPT/boards/34/backlog)
+- **Ngôn ngữ & Stack lõi (`0 VND` license):** Python 3.11+, FastAPI, Pandas, NumPy, SciPy, SQLite WAL (`data/songnhat.db`), Vanilla HTML/JS Workspace, Pytest (`216` bài test tự động + `40/40` Control Fixtures).
 - **Trạng thái phát hành & Giới hạn (`SYNTHETIC_ONLY`):** Toàn bộ kiểm thử hiện chạy trên tập giả lập **`SYNTHETIC_ONLY`** và khóa cứng **`FALLBACK_RULES_BASELINE` (`RULES_BASELINE`)**; **chưa** thay thế nghiệm thu trên dữ liệu CRM thật của SongNhat. Chuyển sang vận hành thật & mở `PREDICTIVE_ML` yêu cầu hoàn tất lần lượt Gate `G0`–`G4` (dữ liệu thật chín 60 ngày `>= 1.000/200`, Pilot 20 ngày làm việc thật kèm `baseline_on_time_rate`, đào tạo 20 nhân sự, phê duyệt pháp lý VN & hạ tầng Cloud VN/Subprocessor có chữ ký SongNhat — chi tiết tại [`docs/governance/gate_g1_g3_operational_limitations.md`](docs/governance/gate_g1_g3_operational_limitations.md)).
 - **Tổng mục lục hồ sơ RFP:** [`docs/README.md`](docs/README.md) · **Ma trận tuân thủ 62 hạng mục (57 mã yêu cầu/gói công việc gồm `WP 01–06` + 5 cổng `G0–G4`):** [`docs/governance/rfp_requirement_compliance_matrix.md`](docs/governance/rfp_requirement_compliance_matrix.md) · **Đối chiếu 22 Story Jira:** [`docs/governance/jira_22_stories_reconciliation.md`](docs/governance/jira_22_stories_reconciliation.md)
 
@@ -163,7 +163,7 @@ predictive-lead-prioritization/
 │   └── ops/
 │       ├── backup_restore.py               # SLA 99.5%, RTO 4h, RPO 24h, sao lưu 35d, khóa 503 & replay sidecar journal
 │       └── portable_exit.py                # Xuất 9 bảng UTF-8 CSV/JSON (lọc bỏ hồ sơ bị chặn) + SHA-256 & neutral reader stdlib
-├── tests/                                  # 201 bài pytest tự động + 40/40 Control Fixtures
+├── tests/                                  # 216 bài pytest tự động + 40/40 Control Fixtures
 │   ├── core_pipeline/                      # Pipeline sync, rubric CSV ingest, dedup + steward decisions, outcome_maturity, rules, block, S2 UI
 │   ├── workspace_pilot/                    # Workspace actions/export, frontend phase 2, K/10%/2BD/pagination, p95 <= 3.0s, Pilot account-level 20BD
 │   ├── ml_shadow/                          # Pre-t0, cutoff observability & model_artifact SHA-256, dual-baseline Gate G1, live PREDICTIVE_ML, Shadow/Fallback, OPS 02
@@ -221,7 +221,7 @@ python scripts/audit/us_03_check.py
 python scripts/audit/run_control_fixtures.py
 python scripts/audit/generate_gate_g3_dossier.py
 
-# 5. Chạy toàn bộ bộ kiểm thử tự động (201 tests + 40/40 Control Fixtures trên dữ liệu SYNTHETIC_ONLY)
+# 5. Chạy toàn bộ bộ kiểm thử tự động (216 tests + 40/40 Control Fixtures trên dữ liệu SYNTHETIC_ONLY)
 python -m pytest -q
 
 # 6. Khởi động FastAPI server & giao diện Sales Workspace

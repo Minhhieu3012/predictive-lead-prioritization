@@ -30,6 +30,21 @@ SPEC_SCORES = {
     "Minimal": 5,
 }
 
+PRODUCT_DISPLAY_NAMES = {
+    "Motor_DongCo": "Động cơ điện (Motor_DongCo)",
+    "Drive_BienTan": "Biến tần (Drive_BienTan)",
+    "Transmission_HopSo": "Hộp số công nghiệp (Transmission_HopSo)",
+    "Industrial Pump": "Bơm công nghiệp (Industrial Pump)",
+    "Packaging Line": "Dây chuyền đóng gói (Packaging Line)",
+    "Spare Parts": "Phụ tùng thay thế (Spare Parts)",
+}
+
+SPEC_REASONS = {
+    "Full": "Thông số kỹ thuật đầy đủ (+25đ)",
+    "Partial": "Thông số kỹ thuật một phần (+15đ)",
+    "Minimal": "Thông số kỹ thuật sơ bộ (+5đ)",
+}
+
 
 def _first_value(enquiry: dict[str, Any], *fields: str) -> Any:
     for field in fields:
@@ -65,31 +80,30 @@ def _parse_date(value: Any) -> date | None:
 
 def _score_spec_completeness(raw_val: Any) -> tuple[int, str]:
     if raw_val is None:
-        return 5, "Thong so ky thuat: Minimal (+5d)"
+        return 5, SPEC_REASONS["Minimal"]
     s = str(raw_val).strip()
     if s in SPEC_SCORES:
-        pts = SPEC_SCORES[s]
-        return pts, f"Thong so ky thuat: {s} (+{pts}d)"
+        return SPEC_SCORES[s], SPEC_REASONS[s]
     low = s.lower()
     if low in {"yes", "true", "1", "complete", "completed", "full", "100", "100%", "complete specifications"}:
-        return 25, "Thong so ky thuat: Full (+25d)"
+        return 25, SPEC_REASONS["Full"]
     if low in {"partial", "medium", "50%"}:
-        return 15, "Thong so ky thuat: Partial (+15d)"
-    return 5, "Thong so ky thuat: Minimal (+5d)"
+        return 15, SPEC_REASONS["Partial"]
+    return 5, SPEC_REASONS["Minimal"]
 
 
 def _score_enquiry_age(enquiry: dict[str, Any], now_dt: datetime) -> tuple[int, str]:
     t0_dt = _parse_datetime(_first_value(enquiry, "t0_time", "feature_event_time"))
     if t0_dt is None:
-        return 5, "Tuoi ho so: < 1 ngay (+5d)"
+        return 5, "Hồ sơ mới tiếp nhận (< 1 ngày) (+5đ)"
     age_days = (now_dt - t0_dt).total_seconds() / 86400.0
     if age_days >= 7.0:
-        return 20, f"Tuoi ho so: >= 7 ngay ({int(age_days)} ngay) (+20d)"
+        return 20, f"Hồ sơ chờ xử lý {int(age_days)} ngày (≥ 7 ngày) (+20đ)"
     if age_days >= 3.0:
-        return 15, f"Tuoi ho so: >= 3 ngay ({int(age_days)} ngay) (+15d)"
+        return 15, f"Hồ sơ chờ xử lý {int(age_days)} ngày (≥ 3 ngày) (+15đ)"
     if age_days >= 1.0:
-        return 10, f"Tuoi ho so: >= 1 ngay ({int(age_days)} ngay) (+10d)"
-    return 5, "Tuoi ho so: < 1 ngay (+5d)"
+        return 10, f"Hồ sơ chờ xử lý {int(age_days)} ngày (≥ 1 ngày) (+10đ)"
+    return 5, "Hồ sơ mới tiếp nhận (< 1 ngày) (+5đ)"
 
 
 def _score_sla_urgency(enquiry: dict[str, Any], now_dt: datetime) -> tuple[int, str]:
@@ -97,15 +111,17 @@ def _score_sla_urgency(enquiry: dict[str, Any], now_dt: datetime) -> tuple[int, 
         _first_value(enquiry, "contract_due_date", "sla_due_date", "commitment_due_date")
     )
     if due_date is None:
-        return 5, "Han hop dong: > 7 ngay / chua co han (+5d)"
+        return 5, "Chưa có hạn hợp đồng / > 7 ngày (+5đ)"
     days_left = (due_date - now_dt.date()).days
+    if days_left < 0:
+        return 25, f"Hạn hợp đồng đã quá hạn {abs(days_left)} ngày (+25đ)"
     if days_left <= 1:
-        return 25, f"Han hop dong rat gap ({days_left} ngay) (+25d)"
+        return 25, f"Hạn hợp đồng rất gấp (còn {days_left} ngày) (+25đ)"
     if days_left <= 3:
-        return 20, f"Han hop dong gap ({days_left} ngay) (+20d)"
+        return 20, f"Hạn hợp đồng gấp (còn {days_left} ngày) (+20đ)"
     if days_left <= 7:
-        return 12, f"Han hop dong sap toi ({days_left} ngay) (+12d)"
-    return 5, f"Han hop dong: > 7 ngay ({days_left} ngay) (+5d)"
+        return 12, f"Hạn hợp đồng sắp tới (còn {days_left} ngày) (+12đ)"
+    return 5, f"Hạn hợp đồng còn {days_left} ngày (> 7 ngày) (+5đ)"
 
 
 def is_tier0_urgent(enquiry: dict[str, Any], now: datetime | None = None) -> tuple[bool, list[str]]:
@@ -125,7 +141,7 @@ def is_tier0_urgent(enquiry: dict[str, Any], now: datetime | None = None) -> tup
     ).strip().lower().replace("-", "_")
 
     if urg_raw in {"urgent", "true", "yes", "1", "urgent_replacement", "emergency_replacement", "critical"}:
-        urgent_reasons.append("Thay the khan cap (Urgent Replacement)")
+        urgent_reasons.append("Thay thế khẩn cấp (Urgent Replacement)")
 
     due_date = _parse_date(
         _first_value(enquiry, "contract_due_date", "sla_due_date", "commitment_due_date")
@@ -134,8 +150,10 @@ def is_tier0_urgent(enquiry: dict[str, Any], now: datetime | None = None) -> tup
     ref_date = ref_dt.date() if isinstance(ref_dt, datetime) else ref_dt
     if due_date is not None and ref_date is not None:
         days_left = (due_date - ref_date).days
-        if days_left <= 7:
-            urgent_reasons.append(f"Han hop dong gap ({days_left} ngay)")
+        if days_left < 0:
+            urgent_reasons.append(f"Hạn hợp đồng đã quá hạn {abs(days_left)} ngày")
+        elif days_left <= 7:
+            urgent_reasons.append(f"Hạn hợp đồng gấp (còn {days_left} ngày)")
 
     return (len(urgent_reasons) > 0), urgent_reasons
 
@@ -150,10 +168,11 @@ def calculate_rules_score(enquiry: dict[str, Any], now: datetime | None = None) 
         _first_value(enquiry, "product_family", "product_category_at_t0", "product_category") or ""
     ).strip()
     prod_pts = PRODUCT_SCORES.get(product, 0)
+    display_name = PRODUCT_DISPLAY_NAMES.get(product, product)
     prod_reason = (
-        f"Nhom san pham chu luc: {product} (+{prod_pts}d)"
+        f"Nhóm sản phẩm chủ lực: {display_name} (+{prod_pts}đ)"
         if prod_pts > 0
-        else "Nhom san pham ngoai danh muc (+0d)"
+        else "Nhóm sản phẩm ngoài danh mục (+0đ)"
     )
 
     raw_spec = _first_value(enquiry, "spec_completeness", "request_completeness_at_t0", "request_completeness")
@@ -203,15 +222,30 @@ def calculate_rules_score(enquiry: dict[str, Any], now: datetime | None = None) 
         key=lambda item: (-item["points"], item["factor"]),
     )[:3]
 
+    has_tier0_sla = False
     reasons: list[str] = []
     for r in tier0_reasons:
         if len(reasons) < 3:
-            reasons.append(f"[TIER 0] {r}")
+            if r.startswith("Hạn hợp đồng"):
+                has_tier0_sla = True
+                reasons.append(f"[TIER 0] {r} (+{sla_pts}đ)")
+            else:
+                reasons.append(f"[TIER 0] {r}")
     for item in top_contributors:
-        if len(reasons) < 3:
-            reasons.append(item["reason"])
+        if len(reasons) >= 3:
+            break
+        if has_tier0_sla and item["factor"] == "sla_urgency":
+            continue
+        reasons.append(item["reason"])
     if not reasons:
-        reasons.append("Yeu cau bao gia tieu chuan")
+        reasons.append("Yêu cầu báo giá tiêu chuẩn")
+
+    score_breakdown = [
+        {"key": "product_fit", "label": "Sản phẩm", "points": prod_pts, "max_points": WEIGHTS["product_fit"]},
+        {"key": "spec_completeness", "label": "Thông số", "points": spec_pts, "max_points": WEIGHTS["spec_completeness"]},
+        {"key": "sla_urgency", "label": "Hạn HĐ", "points": sla_pts, "max_points": WEIGHTS["sla_urgency"]},
+        {"key": "enquiry_age", "label": "Tuổi hồ sơ", "points": age_pts, "max_points": WEIGHTS["enquiry_age"]},
+    ]
 
     return {
         "enquiry_id": _first_value(enquiry, "enquiry_id", "enquiry_key", "id"),
@@ -223,6 +257,7 @@ def calculate_rules_score(enquiry: dict[str, Any], now: datetime | None = None) 
         "rules_score": total_score,
         "rule_score": float(total_score),
         "score_unit": "points",
+        "score_breakdown": score_breakdown,
         "priority_tier": "TIER_0" if tier0_flag else "STANDARD",
         "tier0_bypass": tier0_flag,
         "is_tier0_urgent": tier0_flag,

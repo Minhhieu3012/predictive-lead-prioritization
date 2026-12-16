@@ -2,7 +2,7 @@
 
 * **Dự án:** SongNhat AI-02 — Predictive Lead Prioritization (`PLPT-77` / `PLPT-78`)
 * **Căn cứ đối chiếu:** `SongNhat_Vietnam_Predictive_Lead_Prioritization_RFP.md` / `.pdf` (Trang 2 — *Requirement Compliance Matrix*, Mục 4–14, §6 Gói công việc `WP 01`–`WP 06` & Phụ lục A–G)
-* **Phạm vi dữ liệu hiện hành:** `SYNTHETIC_ONLY` (kiểm chứng đầy đủ kỹ thuật, kiến trúc, kiểm soát và bàn giao vận hành cho bản `v1.1.0-handover` sau nâng cấp kỹ thuật Đợt 1–4; chưa thay thế nghiệm thu trên dữ liệu CRM thật của SongNhat)
+* **Phạm vi dữ liệu hiện hành:** `SYNTHETIC_ONLY` (kiểm chứng đầy đủ kỹ thuật, kiến trúc, kiểm soát, tối ưu UX/UI và bàn giao vận hành cho bản `v1.2.0-handover`; chưa thay thế nghiệm thu trên dữ liệu CRM thật của SongNhat)
 * **Quy ước trạng thái tuân thủ:**
   * **`ĐẠT (Kỹ thuật/SYNTHETIC)`**: Đã thiết kế, cài đặt mã nguồn, viết tài liệu và kiểm thử tự động thành công trên môi trường và dữ liệu giả lập `SYNTHETIC` (bao gồm 40/40 Control Fixtures & toàn bộ bộ test hồi quy).
   * **`CHỜ DỮ LIỆU THẬT / KÝ DUYỆT`**: Khung kỹ thuật, tài liệu và kiểm soát đã hoàn thiện 100%, nhưng điều kiện chốt cổng theo RFP yêu cầu dữ liệu CRM thật (`REAL`), vận hành thực tế (20 ngày làm việc / 60 ngày nhãn chín kể từ hồ sơ cuối đưa vào pilot) hoặc chữ ký phê duyệt chính thức từ các Chủ sở hữu phía SongNhat.
@@ -168,7 +168,7 @@ Xem phân tích chi tiết tại [gate_g1_g3_operational_limitations.md](./gate_
 
 ---
 
-## 11. Ghi chú Kiểm toán & Điều kiện Chuyển sang Sản xuất (`v1.1.0-handover`)
+## 11. Ghi chú Kiểm toán & Điều kiện Chuyển sang Sản xuất (`v1.2.0-handover`)
 
 1. **Ranh giới dữ liệu:** Mọi trạng thái `ĐẠT (Kỹ thuật/SYNTHETIC)` xác nhận năng lực kỹ thuật, kiến trúc, kiểm thử hồi quy và tài liệu bàn giao trên tập `SYNTHETIC_ONLY`; không có bất kỳ tuyên bố nào về hiệu quả doanh thu nhân quả (*causal sales uplift*) hoặc năng lực đạt ngưỡng ML trên dữ liệu thật của SongNhat.
 2. **Thứ tự mở cổng bắt buộc:** SongNhat không được phép nhảy cóc cổng — phải lần lượt hoàn tất **G0** (xác minh nút thắt CRM thật + DAT 08 thật + chữ ký 5 chủ sở hữu) -> **G1** (nếu xét mở ML, ngược lại giữ nguyên `RULES_BASELINE`) -> **G2** (pháp lý VN + Cloud VN/Subprocessor + đào tạo 20 nhân sự + `SESSION_SECRET_KEY` thật) -> **G3** (Pilot 20 ngày làm việc + theo dõi nhãn chín 60 ngày) -> **G4** (diễn tập khôi phục/exit trên hạ tầng thật & nghiệm thu bàn giao).

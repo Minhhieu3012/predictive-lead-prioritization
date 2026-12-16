@@ -6,14 +6,160 @@ const API_BASE =
     : "http://127.0.0.1:8000";
 
 const WORKSPACE_ACTION_ROLES = ["SALES_READER", "SUPERVISOR", "ADMINISTRATOR"];
+const QUEUE_VIEWS = new Set(["active", "unscored", "quarantine"]);
+const SCORE_BREAKDOWN_SHORT_LABELS = {
+  product_fit: "SP",
+  spec_completeness: "TS",
+  sla_urgency: "Hạn",
+  enquiry_age: "Tuổi",
+};
+const NOTE_QUICK_REASONS = {
+  QUALIFICATION_NOTE: [
+    "Đã xác nhận thông số kỹ thuật",
+    "Chờ khách bổ sung bản vẽ/công suất",
+    "Đã gửi báo giá sơ bộ",
+    "Khách hẹn gọi lại",
+  ],
+  LOCAL_CLOSE: [
+    "Khách hủy yêu cầu",
+    "Đã xử lý qua kênh khác",
+    "Trùng hồ sơ đã báo giá",
+    "Ngoài phạm vi sản phẩm",
+  ],
+};
+const OVERRIDE_QUICK_REASONS = [
+  "Khách gọi gấp trong ngày",
+  "Đơn hàng dự án đang triển khai",
+  "Cần làm rõ thông số kỹ thuật gấp",
+];
 let currentView = "active";
 let currentPage = 1;
 let pageLimit = 50;
 let totalPages = 1;
+let currentTheme = "light";
 let pendingOverrideEnqId = "";
 let pendingOverrideRow = null;
+let pendingOverrideOpener = null;
+let pendingNoteState = null;
 let triageStartMs = performance.now();
 const sentExposureKeys = new Set();
+
+function getSavedTheme() {
+  try {
+    if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.getItem === "function") {
+      return localStorage.getItem("sn_theme") === "dark" ? "dark" : "light";
+    }
+  } catch (_) {}
+  return "light";
+}
+
+function saveTheme(theme) {
+  try {
+    if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.setItem === "function") {
+      localStorage.setItem("sn_theme", theme);
+    }
+  } catch (_) {}
+}
+
+function applyTheme(theme) {
+  const normalized = theme === "dark" ? "dark" : "light";
+  currentTheme = normalized;
+  if (typeof document !== "undefined" && document.documentElement) {
+    if (typeof document.documentElement.setAttribute === "function") {
+      document.documentElement.setAttribute("data-theme", normalized);
+    }
+    if (document.documentElement.dataset) {
+      document.documentElement.dataset.theme = normalized;
+    }
+  }
+  const toggleBtn = document.getElementById("btn-theme-toggle");
+  if (toggleBtn && typeof toggleBtn.setAttribute === "function") {
+    toggleBtn.setAttribute("aria-pressed", normalized === "dark" ? "true" : "false");
+  }
+  const labelEl = document.getElementById("theme-toggle-label");
+  if (labelEl) {
+    labelEl.textContent = normalized === "dark" ? "Chế độ sáng" : "Chế độ tối";
+  }
+}
+
+function setBlockPanelExpanded(expanded) {
+  const bodyEl = document.getElementById("block-panel-body");
+  if (bodyEl && bodyEl.classList) {
+    bodyEl.classList.toggle("is-collapsed", !expanded);
+  }
+  const toggleBtn = document.getElementById("btn-toggle-block");
+  if (toggleBtn) {
+    if (typeof toggleBtn.setAttribute === "function") {
+      toggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+    toggleBtn.textContent = expanded ? "Thu gọn biểu mẫu" : "Mở biểu mẫu chặn";
+  }
+}
+
+function syncQueueToolbarVisibility(view) {
+  const toolbar = document.getElementById("queue-toolbar");
+  if (!toolbar) return;
+  toolbar.style.display = QUEUE_VIEWS.has(view) ? "" : "none";
+}
+
+function setFieldInlineError(errElId, inputElId, msg) {
+  const errEl = document.getElementById(errElId);
+  const inputEl = document.getElementById(inputElId);
+  if (errEl) {
+    errEl.textContent = msg || "";
+    if (errEl.style) {
+      errEl.style.display = msg ? "block" : "none";
+    }
+  }
+  if (inputEl && typeof inputEl.setAttribute === "function") {
+    if (msg) {
+      inputEl.setAttribute("aria-invalid", "true");
+    } else if (typeof inputEl.removeAttribute === "function") {
+      inputEl.removeAttribute("aria-invalid");
+    }
+  }
+}
+
+function formatScoreBreakdown(breakdown) {
+  if (!Array.isArray(breakdown) || breakdown.length === 0) return null;
+  const validItems = breakdown.filter((b) => b && typeof b === "object");
+  if (validItems.length === 0) return null;
+  const parts = [];
+  const fullParts = [];
+  for (const item of validItems) {
+    const key = String(item.key || "");
+    const shortLabel = SCORE_BREAKDOWN_SHORT_LABELS[key] || String(item.label || key || "Mục");
+    const fullLabel = String(item.label || shortLabel);
+    const pts = Number.isFinite(Number(item.points)) ? Number(item.points) : 0;
+    parts.push(`${shortLabel} ${pts}`);
+    const maxPts = Number.isFinite(Number(item.max_points)) ? `/${Number(item.max_points)}` : "";
+    fullParts.push(`${fullLabel}: ${pts}${maxPts}`);
+  }
+  return { text: parts.join(" + "), title: fullParts.join(" · ") };
+}
+
+function renderQuickChips(containerId, reasons, inputId, errorId) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const chips = (Array.isArray(reasons) ? reasons : []).map((reason) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-chip";
+    btn.textContent = String(reason);
+    btn.addEventListener("click", () => {
+      const inputEl = document.getElementById(inputId);
+      if (inputEl) {
+        inputEl.value = String(reason);
+      }
+      setFieldInlineError(errorId, inputId, "");
+      if (inputEl && typeof inputEl.focus === "function") {
+        inputEl.focus();
+      }
+    });
+    return btn;
+  });
+  container.replaceChildren(...chips);
+}
 
 function stripVietnameseDiacritics(str) {
   return String(str || "")
@@ -56,28 +202,36 @@ function showWorkspace() {
   document.getElementById("workspace-screen").style.display = "block";
   document.getElementById("current-role").textContent = sess.role;
   const canSeeOpsTabs = ["DATA_STEWARD", "SUPERVISOR", "MODEL_REVIEWER", "ADMINISTRATOR"].includes(sess.role);
+  const opsGroup = document.getElementById("ops-tabs-group");
+  if (opsGroup) {
+    opsGroup.style.display = canSeeOpsTabs ? "" : "none";
+  }
+  const techMetaDetails = document.getElementById("tech-meta-details");
+  if (techMetaDetails) {
+    techMetaDetails.open = canSeeOpsTabs;
+  }
   const pipeTab = document.getElementById("tab-btn-pipeline");
   if (pipeTab) {
-    pipeTab.style.display = canSeeOpsTabs ? "inline-block" : "none";
+    pipeTab.style.display = canSeeOpsTabs ? "" : "none";
   }
   const g1Tab = document.getElementById("tab-btn-gate-g1");
   if (g1Tab) {
-    g1Tab.style.display = canSeeOpsTabs ? "inline-block" : "none";
+    g1Tab.style.display = canSeeOpsTabs ? "" : "none";
   }
   const s4Tab = document.getElementById("tab-btn-sprint4");
   if (s4Tab) {
-    s4Tab.style.display = canSeeOpsTabs ? "inline-block" : "none";
+    s4Tab.style.display = canSeeOpsTabs ? "" : "none";
   }
   const s5Tab = document.getElementById("tab-btn-sprint5");
   if (s5Tab) {
-    s5Tab.style.display = canSeeOpsTabs ? "inline-block" : "none";
+    s5Tab.style.display = canSeeOpsTabs ? "" : "none";
   }
   const canExportQueue = WORKSPACE_ACTION_ROLES.includes(sess.role);
   for (const btnId of ["btn-export-queue-csv", "btn-export-queue-json"]) {
     const btn = document.getElementById(btnId);
     if (btn) {
       btn.disabled = !canExportQueue;
-      btn.style.display = canExportQueue ? "inline-block" : "none";
+      btn.style.display = canExportQueue ? "" : "none";
     }
   }
   if (!canSeeOpsTabs && (currentView === "pipeline" || currentView === "gate_g1" || currentView === "sprint4" || currentView === "sprint5")) {
@@ -114,7 +268,7 @@ async function apiFetch(path, options = {}) {
   return res;
 }
 
-function openOverrideModal(rowOrEnqId) {
+function openOverrideModal(rowOrEnqId, opener = null) {
   const row =
     rowOrEnqId && typeof rowOrEnqId === "object"
       ? rowOrEnqId
@@ -126,9 +280,84 @@ function openOverrideModal(rowOrEnqId) {
     scoring_mode: row.scoring_mode || "RULES_BASELINE",
   };
   pendingOverrideEnqId = pendingOverrideRow.enquiry_id;
-  document.getElementById("ov-enquiry-label").textContent = pendingOverrideEnqId;
-  document.getElementById("override-justification").value = "";
-  document.getElementById("override-modal").style.display = "flex";
+  pendingOverrideOpener = opener || null;
+  const labelEl = document.getElementById("ov-enquiry-label");
+  if (labelEl) labelEl.textContent = pendingOverrideEnqId;
+  const justEl = document.getElementById("override-justification");
+  if (justEl) justEl.value = "";
+  renderQuickChips(
+    "override-quick-chips",
+    OVERRIDE_QUICK_REASONS,
+    "override-justification",
+    "override-modal-error"
+  );
+  setFieldInlineError("override-modal-error", "override-justification", "");
+  const ovModal = document.getElementById("override-modal");
+  if (ovModal) ovModal.style.display = "flex";
+  if (justEl && typeof justEl.focus === "function") justEl.focus();
+}
+
+function closeOverrideModal() {
+  const ovModal = document.getElementById("override-modal");
+  if (ovModal) ovModal.style.display = "none";
+  setFieldInlineError("override-modal-error", "override-justification", "");
+  const opener = pendingOverrideOpener;
+  pendingOverrideOpener = null;
+  if (opener && typeof opener.focus === "function") opener.focus();
+}
+
+function openNoteModal(row, decisionType, opener = null) {
+  const isQual = decisionType === "QUALIFICATION_NOTE";
+  const enqId = String((row && row.enquiry_id) || "");
+  pendingNoteState = {
+    enquiry_id: enqId,
+    decision_type: isQual ? "QUALIFICATION_NOTE" : "LOCAL_CLOSE",
+    opener: opener || null,
+  };
+  const titleEl = document.getElementById("note-modal-title");
+  if (titleEl) {
+    titleEl.textContent = isQual ? "Ghi chú Qualification" : "Đóng hồ sơ cục bộ";
+  }
+  const enqLabelEl = document.getElementById("note-modal-enquiry-label");
+  if (enqLabelEl) {
+    enqLabelEl.textContent = `Mã hồ sơ: ${enqId}`;
+  }
+  const inputLabelEl = document.getElementById("note-modal-input-label");
+  if (inputLabelEl) {
+    inputLabelEl.textContent = isQual
+      ? "Nội dung ghi chú qualification (bắt buộc)"
+      : "Lý do đóng cục bộ (bắt buộc)";
+  }
+  const inputEl = document.getElementById("note-modal-input");
+  if (inputEl) {
+    inputEl.value = "";
+    inputEl.placeholder = isQual
+      ? "Nhập ghi chú qualification chi tiết..."
+      : "Nhập lý do đóng hồ sơ cục bộ...";
+  }
+  const submitBtn = document.getElementById("btn-note-submit");
+  if (submitBtn) {
+    submitBtn.textContent = isQual ? "Lưu ghi chú" : "Xác nhận đóng cục bộ";
+  }
+  renderQuickChips(
+    "note-quick-chips",
+    NOTE_QUICK_REASONS[isQual ? "QUALIFICATION_NOTE" : "LOCAL_CLOSE"],
+    "note-modal-input",
+    "note-modal-error"
+  );
+  setFieldInlineError("note-modal-error", "note-modal-input", "");
+  const noteModal = document.getElementById("note-modal");
+  if (noteModal) noteModal.style.display = "flex";
+  if (inputEl && typeof inputEl.focus === "function") inputEl.focus();
+}
+
+function closeNoteModal() {
+  const noteModal = document.getElementById("note-modal");
+  if (noteModal) noteModal.style.display = "none";
+  setFieldInlineError("note-modal-error", "note-modal-input", "");
+  const opener = pendingNoteState ? pendingNoteState.opener : null;
+  pendingNoteState = null;
+  if (opener && typeof opener.focus === "function") opener.focus();
 }
 
 function buildQueueRow(row) {
@@ -145,10 +374,13 @@ function buildQueueRow(row) {
   }
 
   const tdModelRank = document.createElement("td");
+  tdModelRank.className = "cell-rank mono";
   tdModelRank.textContent = `#${row.model_rank}`;
 
   const tdWorkOrder = document.createElement("td");
+  tdWorkOrder.className = "cell-order";
   const strongOrder = document.createElement("strong");
+  strongOrder.className = "mono";
   strongOrder.textContent = `#${row.final_work_order}`;
   tdWorkOrder.appendChild(strongOrder);
   if (
@@ -167,9 +399,12 @@ function buildQueueRow(row) {
   tdCohortOwner.textContent = `${row.cohort_id || "-"} / ${row.owner || "Sales Team"}`;
 
   const tdLead = document.createElement("td");
+  tdLead.className = "cell-lead";
   const leadIdEl = document.createElement("strong");
+  leadIdEl.className = "mono";
   leadIdEl.textContent = String(row.enquiry_id || "");
   const acctEl = document.createElement("div");
+  acctEl.className = "mono";
   acctEl.textContent = String(row.account_key || "");
   const prodEl = document.createElement("div");
   prodEl.className = "product-family";
@@ -183,24 +418,41 @@ function buildQueueRow(row) {
   }
 
   const tdScore = document.createElement("td");
+  tdScore.className = "cell-score";
   // Tuyệt đối không gắn dấu % vào điểm
   const scoreStrong = document.createElement("strong");
+  scoreStrong.className = "score-num mono";
   scoreStrong.textContent = String(row.rule_score ?? "");
-  const scoreUnit = document.createTextNode(" điểm");
-  const modeBr = document.createElement("br");
+  const scoreUnit = document.createElement("span");
+  scoreUnit.className = "score-unit";
+  scoreUnit.textContent = " điểm";
+  tdScore.append(scoreStrong, scoreUnit);
+  if (!row.explanations_redacted) {
+    const bd = formatScoreBreakdown(row.score_breakdown);
+    if (bd) {
+      const bdEl = document.createElement("div");
+      bdEl.className = "score-breakdown";
+      bdEl.textContent = bd.text;
+      if (typeof bdEl.setAttribute === "function") {
+        bdEl.setAttribute("title", bd.title);
+      }
+      tdScore.appendChild(bdEl);
+    }
+  }
+  const modeWrap = document.createElement("div");
   const modeSpan = document.createElement("span");
   modeSpan.className = "badge badge-info";
   modeSpan.textContent = String(row.scoring_mode || "RULES_BASELINE");
-  const versionDiv = document.createElement("div");
-  versionDiv.className = "factor-ts";
-  versionDiv.textContent = `Rule: ${row.rule_version || "rules-baseline-v1.0.0"}${row.model_version ? ` | Model: ${row.model_version}` : ""}`;
-  const cutoffDiv = document.createElement("div");
-  cutoffDiv.className = "factor-ts";
-  cutoffDiv.textContent = `Mốc nguồn: ${row.source_cutoff || "-"}`;
-  tdScore.append(scoreStrong, scoreUnit, modeBr, modeSpan, versionDiv, cutoffDiv);
+  modeWrap.appendChild(modeSpan);
+  tdScore.appendChild(modeWrap);
 
   const tdSla = document.createElement("td");
-  tdSla.textContent = `Tuổi snapshot: ${row.snapshot_age_hours ?? "-"}h | SLA: ${row.sla_due_timestamp || "-"}`;
+  tdSla.className = "cell-sla";
+  const rowAgeDisplay =
+    row.snapshot_age_hours != null && Number.isFinite(Number(row.snapshot_age_hours))
+      ? Number(row.snapshot_age_hours).toFixed(1)
+      : "-";
+  tdSla.textContent = `Tuổi snapshot: ${rowAgeDisplay}h | SLA: ${row.sla_due_timestamp || "-"}`;
   if (row.is_urgent) {
     const sp = document.createElement("span");
     sp.className = "tier0";
@@ -217,6 +469,21 @@ function buildQueueRow(row) {
   }
 
   const tdFactors = document.createElement("td");
+  tdFactors.className = "cell-factors";
+  const auditDetails = document.createElement("details");
+  auditDetails.className = "row-audit-details";
+  const auditSummary = document.createElement("summary");
+  auditSummary.textContent = "Chi tiết nguồn t0";
+  const auditBody = document.createElement("div");
+  auditBody.className = "row-audit-body";
+  const versionDiv = document.createElement("div");
+  versionDiv.className = "factor-ts";
+  versionDiv.textContent = `Rule: ${row.rule_version || "rules-baseline-v1.0.0"}${row.model_version ? ` | Model: ${row.model_version}` : ""}`;
+  const cutoffDiv = document.createElement("div");
+  cutoffDiv.className = "factor-ts";
+  cutoffDiv.textContent = `Mốc nguồn: ${row.source_cutoff || "-"}`;
+  auditBody.append(versionDiv, cutoffDiv);
+
   if (row.explanations_redacted) {
     const redactedDiv = document.createElement("div");
     redactedDiv.className = "factor-ts";
@@ -225,9 +492,14 @@ function buildQueueRow(row) {
   } else {
     const factors =
       row.contributing_factors || (row.reasons || []).map((r) => ({ factor: r, source_timestamp: row.t0_time }));
+    const factorListEl = document.createElement("div");
+    factorListEl.className = "factor-list";
     for (const f of factors.slice(0, 3)) {
-      const d = document.createElement("div");
-      d.textContent = `• ${f.factor}`;
+      const itemEl = document.createElement("div");
+      itemEl.className = "factor-item";
+      itemEl.textContent = `• ${f.factor}`;
+      factorListEl.appendChild(itemEl);
+
       const pv = document.createElement("div");
       pv.className = "factor-ts";
       const featLabel = f.feature ? `${f.feature} = ` : "";
@@ -235,17 +507,15 @@ function buildQueueRow(row) {
       const ts = document.createElement("div");
       ts.className = "factor-ts";
       ts.textContent = `Nguồn t0: ${f.source_timestamp || row.t0_time || "-"}`;
-      tdFactors.append(d, pv, ts);
+      auditBody.append(pv, ts);
     }
+    tdFactors.appendChild(factorListEl);
   }
-  const noteEl = document.createElement("div");
-  noteEl.className = "factor-ts";
-  noteEl.textContent =
-    row.non_causal_disclaimer ||
-    "Điểm ưu tiên chỉ mang tính hỗ trợ sắp xếp, không phải xác suất thắng đơn hay quan hệ nhân quả.";
-  tdFactors.appendChild(noteEl);
+  auditDetails.append(auditSummary, auditBody);
+  tdFactors.appendChild(auditDetails);
 
   const tdAction = document.createElement("td");
+  tdAction.className = "cell-actions";
   const consentLabel = document.createElement("label");
   consentLabel.className = "consent-box";
   const consentCb = document.createElement("input");
@@ -335,56 +605,12 @@ function buildQueueRow(row) {
     if (resCt.ok) loadQueue();
   });
 
-  btnQualNote.addEventListener("click", async () => {
-    const raw = window.prompt(`Nhập ghi chú qualification cho ${row.enquiry_id}:`, "");
-    if (raw === null) return;
-    const note = raw.trim();
-    if (!note) {
-      showMessage("err", "Ghi chú qualification không được để trống.");
-      return;
-    }
-    const resQual = await apiFetch("/api/v1/workspace/review", {
-      method: "POST",
-      body: JSON.stringify({
-        enquiry_id: row.enquiry_id,
-        decision_type: "QUALIFICATION_NOTE",
-        next_step_note: note,
-        contact_attempted: false,
-        review_completed: true,
-      }),
-    });
-    const bodyQual = await resQual.json();
-    showMessage(
-      resQual.ok ? "ok" : "err",
-      resQual.ok ? `Đã lưu QUALIFICATION_NOTE cho ${row.enquiry_id}` : bodyQual.detail || "Lỗi"
-    );
-    if (resQual.ok) loadQueue();
+  btnQualNote.addEventListener("click", () => {
+    openNoteModal(row, "QUALIFICATION_NOTE", btnQualNote);
   });
 
-  btnLocalClose.addEventListener("click", async () => {
-    const raw = window.prompt(`Nhập lý do đóng cục bộ cho ${row.enquiry_id}:`, "");
-    if (raw === null) return;
-    const note = raw.trim();
-    if (!note) {
-      showMessage("err", "Lý do đóng cục bộ không được để trống.");
-      return;
-    }
-    const resClose = await apiFetch("/api/v1/workspace/review", {
-      method: "POST",
-      body: JSON.stringify({
-        enquiry_id: row.enquiry_id,
-        decision_type: "LOCAL_CLOSE",
-        next_step_note: note,
-        contact_attempted: false,
-        review_completed: true,
-      }),
-    });
-    const bodyClose = await resClose.json();
-    showMessage(
-      resClose.ok ? "ok" : "err",
-      resClose.ok ? `Đã ghi nhận LOCAL_CLOSE cho ${row.enquiry_id}` : bodyClose.detail || "Lỗi"
-    );
-    if (resClose.ok) loadQueue();
+  btnLocalClose.addEventListener("click", () => {
+    openNoteModal(row, "LOCAL_CLOSE", btnLocalClose);
   });
 
   btnOverride.addEventListener("click", () => {
@@ -392,19 +618,37 @@ function buildQueueRow(row) {
       showMessage("err", "Vui lòng tick xác nhận quyền liên hệ hợp pháp trước khi OVERRIDE.");
       return;
     }
-    openOverrideModal(row);
+    openOverrideModal(row, btnOverride);
   });
 
-  const actionGroup = document.createElement("div");
-  actionGroup.className = "btn-row";
-  actionGroup.append(btnAccept, btnContact, btnOverride, btnQualNote, btnLocalClose);
-  tdAction.append(consentLabel, actionGroup);
+  const actionStack = document.createElement("div");
+  actionStack.className = "action-stack";
+  const primaryGroup = document.createElement("div");
+  primaryGroup.className = "action-group action-group-primary";
+  primaryGroup.append(btnAccept, btnContact, btnOverride);
+  const secondaryGroup = document.createElement("div");
+  secondaryGroup.className = "action-group action-group-secondary";
+  secondaryGroup.append(btnQualNote, btnLocalClose);
+  actionStack.append(consentLabel, primaryGroup, secondaryGroup);
+  tdAction.appendChild(actionStack);
   tr.append(tdModelRank, tdWorkOrder, tdCohortOwner, tdLead, tdScore, tdSla, tdFactors, tdAction);
   return tr;
 }
 
+function renderQueueStatusRow(tbody, className, text) {
+  if (!tbody) return;
+  const tr = document.createElement("tr");
+  tr.className = className;
+  const td = document.createElement("td");
+  td.colSpan = 8;
+  td.textContent = text;
+  tr.appendChild(td);
+  tbody.replaceChildren(tr);
+}
+
 async function loadQueue() {
   triageStartMs = performance.now();
+  syncQueueToolbarVisibility(currentView);
   const queueCard = document.getElementById("queue-card");
   const monPanel = document.getElementById("monitoring-panel");
   const pipePanel = document.getElementById("pipeline-panel");
@@ -481,10 +725,14 @@ async function loadQueue() {
   });
   if (qVal) params.set("q", qVal);
 
+  const tbody = document.getElementById("queue-body");
+  renderQueueStatusRow(tbody, "loading-state", "Đang tải danh sách hàng đợi...");
+
   try {
     const res = await apiFetch(`/api/v1/workspace/queue?${params.toString()}`);
     const data = await res.json();
     if (!res.ok) {
+      renderQueueStatusRow(tbody, "empty-state", data.detail || "Không tải được hàng đợi.");
       showMessage("err", data.detail || "Không tải được hàng đợi.");
       return;
     }
@@ -516,7 +764,6 @@ async function loadQueue() {
     const badge = document.getElementById("status-badge");
     const staleBanner = document.getElementById("stale-banner");
     const overloadBanner = document.getElementById("overload-banner");
-    const queueCard = document.getElementById("queue-card");
     const isHeld = data.status === "HOLD_STALE_DATA" || data.locked === true;
     const isOverloaded = data.status === "CAPACITY_EXCEEDED" || data.is_overloaded === true;
 
@@ -534,21 +781,21 @@ async function loadQueue() {
     if (isHeld && currentView !== "quarantine") {
       staleBanner.style.display = "block";
       staleBanner.textContent = data.warning || "HOLD_STALE_DATA: Dữ liệu nguồn quá 24 giờ.";
-      queueCard.style.display = "none";
+      if (queueCard) queueCard.style.display = "none";
       return;
     }
 
     staleBanner.style.display = "none";
-    queueCard.style.display = "block";
+    if (queueCard) queueCard.style.display = "block";
 
     const savedScrollY = window.scrollY;
-    const tbody = document.getElementById("queue-body");
     const frag = document.createDocumentFragment();
 
     const items = data.items || [];
     const sess = getSession();
     const agingPanel = document.getElementById("supervisor-aging-panel");
     const agingList = document.getElementById("supervisor-aging-list");
+    const agingBadgeCount = document.getElementById("supervisor-aging-badge-count");
     const overdueItems = Array.isArray(data.overdue_2bd_items)
       ? data.overdue_2bd_items
       : items.filter((x) => x.is_overdue_2bd);
@@ -559,6 +806,9 @@ async function loadQueue() {
       (overdueCount > 0 || overdueItems.length > 0)
     ) {
       agingPanel.style.display = "block";
+      if (agingBadgeCount) {
+        agingBadgeCount.textContent = String(overdueCount);
+      }
       const summaryPrefix = `Tổng ${overdueCount} hồ sơ quá hạn 2BD toàn cohort`;
       agingList.textContent =
         overdueItems.length > 0
@@ -566,18 +816,29 @@ async function loadQueue() {
           : `${summaryPrefix}.`;
     } else {
       agingPanel.style.display = "none";
+      if (agingBadgeCount) {
+        agingBadgeCount.textContent = "0";
+      }
       agingList.textContent = "";
     }
 
-    for (const row of items) {
-      frag.appendChild(buildQueueRow(row));
+    if (items.length === 0) {
+      const emptyMsg = qVal
+        ? `Không tìm thấy hồ sơ nào khớp với từ khóa "${qVal}".`
+        : "Không có hồ sơ nào trong danh sách hiện tại.";
+      renderQueueStatusRow(tbody, "empty-state", emptyMsg);
+    } else {
+      for (const row of items) {
+        frag.appendChild(buildQueueRow(row));
+      }
+      if (tbody) tbody.replaceChildren(frag);
     }
-    tbody.replaceChildren(frag);
     updatePaginationControls(data, items.length);
     window.scrollTo({ top: savedScrollY, behavior: "instant" });
     await recordQueueExposure(items, data.cohort_id, currentView);
   } catch (err) {
     if (String(err.message) !== "HTTP 401" && String(err.message) !== "Unauthorized") {
+      renderQueueStatusRow(tbody, "empty-state", `Không kết nối được API tại ${API_BASE}.`);
       showMessage("err", `Không kết nối được API tại ${API_BASE}.`);
     }
   }
@@ -643,7 +904,9 @@ async function submitBlock() {
   const account_key = acctInput.value.trim();
   const reason = document.getElementById("reason").value.trim();
   if (!enquiry_id && !account_key) {
+    setBlockPanelExpanded(true);
     showMessage("err", "Vui lòng nhập enquiry_id hoặc account_key.");
+    if (enqInput && typeof enqInput.focus === "function") enqInput.focus();
     return;
   }
   btnBlock.disabled = true;
@@ -654,6 +917,7 @@ async function submitBlock() {
     });
     const result = await res.json();
     if (!res.ok) {
+      setBlockPanelExpanded(true);
       showMessage("err", result.detail || "Chặn thất bại.");
       return;
     }
@@ -668,6 +932,25 @@ async function submitBlock() {
 }
 
 function initWorkspaceEvents() {
+  applyTheme(getSavedTheme());
+  const btnThemeToggle = document.getElementById("btn-theme-toggle");
+  if (btnThemeToggle) {
+    btnThemeToggle.addEventListener("click", () => {
+      const nextTheme = currentTheme === "dark" ? "light" : "dark";
+      saveTheme(nextTheme);
+      applyTheme(nextTheme);
+    });
+  }
+
+  const btnToggleBlock = document.getElementById("btn-toggle-block");
+  if (btnToggleBlock) {
+    btnToggleBlock.addEventListener("click", () => {
+      const bodyEl = document.getElementById("block-panel-body");
+      const isCollapsed = bodyEl && bodyEl.classList ? bodyEl.classList.contains("is-collapsed") : true;
+      setBlockPanelExpanded(isCollapsed);
+    });
+  }
+
   const defaultRoleUserIds = {
     SALES_READER: "sales_01",
     SUPERVISOR: "sup_north_01",
@@ -739,6 +1022,16 @@ function initWorkspaceEvents() {
     currentPage = 1;
     loadQueue();
   });
+  const searchQueryInput = document.getElementById("search-query");
+  if (searchQueryInput) {
+    searchQueryInput.addEventListener("keydown", (e) => {
+      if (!e || e.key !== "Enter") return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      currentPage = 1;
+      loadQueue();
+    });
+  }
   document.getElementById("overflow-toggle").addEventListener("change", () => {
     currentPage = 1;
     loadQueue();
@@ -782,15 +1075,37 @@ function initWorkspaceEvents() {
     });
   }
 
+  const ovModal = document.getElementById("override-modal");
+  if (ovModal) {
+    ovModal.addEventListener("click", (e) => {
+      if (e && e.target === ovModal) {
+        closeOverrideModal();
+      }
+    });
+  }
+
+  const ovJustInput = document.getElementById("override-justification");
+  if (ovJustInput) {
+    ovJustInput.addEventListener("input", () => {
+      if (ovJustInput.value.trim()) {
+        setFieldInlineError("override-modal-error", "override-justification", "");
+      }
+    });
+  }
+
   document.getElementById("btn-ov-cancel").addEventListener("click", () => {
-    document.getElementById("override-modal").style.display = "none";
+    closeOverrideModal();
   });
 
   document.getElementById("btn-ov-submit").addEventListener("click", async () => {
     const code = document.getElementById("override-reason-code").value;
-    const just = document.getElementById("override-justification").value.trim();
+    const justEl = document.getElementById("override-justification");
+    const just = (justEl ? justEl.value : "").trim();
     if (!just) {
-      showMessage("err", "Giải trình nghiệp vụ không được để trống.");
+      const errMsg = "Giải trình nghiệp vụ không được để trống.";
+      setFieldInlineError("override-modal-error", "override-justification", errMsg);
+      if (justEl && typeof justEl.focus === "function") justEl.focus();
+      showMessage("err", errMsg);
       return;
     }
     const targetRow = pendingOverrideRow || {
@@ -808,7 +1123,7 @@ function initWorkspaceEvents() {
       }),
     });
     const bodyOv = await resOv.json();
-    document.getElementById("override-modal").style.display = "none";
+    closeOverrideModal();
     showMessage(
       resOv.ok ? "ok" : "err",
       resOv.ok ? `Đã ghi staff_override_logs (${code}) cho ${targetRow.enquiry_id}` : bodyOv.detail || "Lỗi"
@@ -824,6 +1139,92 @@ function initWorkspaceEvents() {
       loadQueue();
     }
   });
+
+  const noteModal = document.getElementById("note-modal");
+  if (noteModal) {
+    noteModal.addEventListener("click", (e) => {
+      if (e && e.target === noteModal) {
+        closeNoteModal();
+      }
+    });
+  }
+
+  const noteInputEl = document.getElementById("note-modal-input");
+  if (noteInputEl) {
+    noteInputEl.addEventListener("input", () => {
+      if (noteInputEl.value.trim()) {
+        setFieldInlineError("note-modal-error", "note-modal-input", "");
+      }
+    });
+  }
+
+  const btnNoteCancel = document.getElementById("btn-note-cancel");
+  if (btnNoteCancel) {
+    btnNoteCancel.addEventListener("click", () => {
+      closeNoteModal();
+    });
+  }
+
+  const btnNoteSubmit = document.getElementById("btn-note-submit");
+  if (btnNoteSubmit) {
+    btnNoteSubmit.addEventListener("click", async () => {
+      if (!pendingNoteState) return;
+      const inputEl = document.getElementById("note-modal-input");
+      const note = (inputEl ? inputEl.value : "").trim();
+      const isQual = pendingNoteState.decision_type === "QUALIFICATION_NOTE";
+      if (!note) {
+        const errMsg = isQual
+          ? "Ghi chú qualification không được để trống."
+          : "Lý do đóng cục bộ không được để trống.";
+        setFieldInlineError("note-modal-error", "note-modal-input", errMsg);
+        if (inputEl && typeof inputEl.focus === "function") inputEl.focus();
+        showMessage("err", errMsg);
+        return;
+      }
+      const targetState = { ...pendingNoteState };
+      btnNoteSubmit.disabled = true;
+      try {
+        const resNote = await apiFetch("/api/v1/workspace/review", {
+          method: "POST",
+          body: JSON.stringify({
+            enquiry_id: targetState.enquiry_id,
+            decision_type: targetState.decision_type,
+            next_step_note: note,
+            contact_attempted: false,
+            review_completed: true,
+          }),
+        });
+        const bodyNote = await resNote.json();
+        closeNoteModal();
+        showMessage(
+          resNote.ok ? "ok" : "err",
+          resNote.ok
+            ? isQual
+              ? `Đã lưu QUALIFICATION_NOTE cho ${targetState.enquiry_id}`
+              : `Đã ghi nhận LOCAL_CLOSE cho ${targetState.enquiry_id}`
+            : bodyNote.detail || "Lỗi"
+        );
+        if (resNote.ok) loadQueue();
+      } finally {
+        btnNoteSubmit.disabled = false;
+      }
+    });
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("keydown", (e) => {
+      if (!e || e.key !== "Escape") return;
+      const nModal = document.getElementById("note-modal");
+      if (nModal && nModal.style && nModal.style.display === "flex") {
+        closeNoteModal();
+        return;
+      }
+      const oModal = document.getElementById("override-modal");
+      if (oModal && oModal.style && oModal.style.display === "flex") {
+        closeOverrideModal();
+      }
+    });
+  }
 }
 
 initWorkspaceEvents();
@@ -841,6 +1242,21 @@ async function loadPilotTelemetry() {
     const red = data.effort_reduction_pct !== null ? `${data.effort_reduction_pct}%` : "N/A";
     const targetBadge = data.effort_target_20pct_met ? "ĐẠT (>= 20%)" : "Chưa đạt (< 20%)";
     el.textContent = `Ngày làm việc: ${data.observed_business_days}/20 | Giảm công sức: ${red} (${targetBadge}) | Exposure logs: ${data.exposure_logs_count || 0}`;
+
+    const rawDays = Number(data.observed_business_days ?? 0);
+    const days = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : 0;
+    const pct = Math.min(100, Math.round((days / 20) * 100));
+    const isOk = days >= 20 || Boolean(data.effort_target_20pct_met);
+    const fillEl = document.getElementById("pilot-progress-fill");
+    if (fillEl) {
+      fillEl.style.width = `${pct}%`;
+      fillEl.className = `progress-fill ${isOk ? "progress-fill-ok" : "progress-fill-warn"}`;
+    }
+    const pctEl = document.getElementById("pilot-progress-pct");
+    if (pctEl) {
+      pctEl.textContent = `${days} / 20 ngày`;
+      pctEl.className = `badge ${isOk ? "badge-ok" : "badge-info"}`;
+    }
   } catch (_) {}
 }
 
@@ -960,8 +1376,10 @@ async function loadMonitoringDrift() {
 
   const metaEl = document.getElementById("monitoring-meta");
   const alertsEl = document.getElementById("monitoring-alerts");
+  const visualsEl = document.getElementById("monitoring-visuals");
   const tbody = document.getElementById("monitoring-body");
   tbody.innerHTML = "";
+  if (visualsEl) visualsEl.innerHTML = "";
 
   const res = await apiFetch("/api/v1/monitoring/drift");
   const data = await res.json();
@@ -989,7 +1407,7 @@ async function loadMonitoringDrift() {
     <strong>Độ bao phủ chấm điểm:</strong> ${escapeHtml(data.score_coverage_pct)}% (Ngưỡng &ge; 90%) |
     <strong>Trạng thái đánh giá xếp hạng:</strong> <code>${escapeHtml(rankingStatus)}</code> (${escapeHtml(mature.immature_excluded_count || 0)} hồ sơ chưa chín 60 ngày) |
     <strong>auto_retrain_enabled:</strong> <code>${escapeHtml(String(data.auto_retrain_enabled))}</code>
-    ${sourceMixEntries ? `<div style="margin-top:4px;"><strong>Cơ cấu kênh/nguồn:</strong> ${sourceMixEntries}</div>` : ""}
+    ${sourceMixEntries ? `<div class="factor-ts"><strong>Cơ cấu kênh/nguồn:</strong> ${sourceMixEntries}</div>` : ""}
   `;
   if (data.alerts && data.alerts.length > 0) {
     alertsEl.className = "msg err";
@@ -1001,15 +1419,52 @@ async function loadMonitoringDrift() {
 
   const missingMap = data.missingness_pct || {};
   const deltaMap = data.missingness_delta_pp || {};
+
+  if (visualsEl) {
+    const rawCov = Number(data.score_coverage_pct ?? 0);
+    const covNum = Number.isFinite(rawCov) ? Math.max(0, Math.min(100, rawCov)) : 0;
+    const covClass = covNum >= 90 ? "progress-fill-ok" : "progress-fill-danger";
+    const cards = [
+      `<div class="metric-bar-card">
+        <div class="metric-bar-header">
+          <span>Độ bao phủ chấm điểm (Ngưỡng &ge; 90%)</span>
+          <strong class="mono">${escapeHtml(data.score_coverage_pct ?? 0)}%</strong>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill ${covClass}" style="width:${covNum}%"></div>
+        </div>
+      </div>`,
+    ];
+    Object.keys(missingMap).forEach((col) => {
+      const delta = deltaMap[col] !== undefined ? deltaMap[col] : 0;
+      const deltaNum = Number(delta) || 0;
+      const isSpike = deltaNum >= 10.0;
+      const barWidth = Math.max(0, Math.min(100, Math.round((Math.abs(deltaNum) / 20) * 100)));
+      const fillCls = isSpike ? "progress-fill-danger" : deltaNum >= 5.0 ? "progress-fill-warn" : "progress-fill-ok";
+      const sign = deltaNum >= 0 ? "+" : "";
+      cards.push(
+        `<div class="metric-bar-card">
+          <div class="metric-bar-header">
+            <span class="mono">${escapeHtml(col)} (Thiếu: ${escapeHtml(missingMap[col])}%)</span>
+            <strong class="mono">${sign}${escapeHtml(delta)} pp</strong>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill ${fillCls}" style="width:${barWidth}%"></div>
+          </div>
+        </div>`
+      );
+    });
+    visualsEl.innerHTML = cards.join("");
+  }
+
   Object.keys(missingMap).forEach((col) => {
     const tr = document.createElement("tr");
     const delta = deltaMap[col] !== undefined ? deltaMap[col] : 0;
     const isSpike = delta >= 10.0;
     if (isSpike) {
-      tr.style.backgroundColor = "#ffe5e5";
-      tr.style.color = "#a10000";
+      tr.classList.add("row-drift-spike");
     }
-    tr.innerHTML = `<td>${escapeHtml(col)}</td><td>${escapeHtml(missingMap[col])}%</td><td>${delta >= 0 ? "+" : ""}${escapeHtml(delta)} pp</td><td>${isSpike ? "CẢNH BÁO (&gt;= 10 pp)" : "Bình thường"}</td>`;
+    tr.innerHTML = `<td class="mono">${escapeHtml(col)}</td><td class="mono">${escapeHtml(missingMap[col])}%</td><td class="mono">${delta >= 0 ? "+" : ""}${escapeHtml(delta)} pp</td><td>${isSpike ? "CẢNH BÁO (&ge; 10 pp)" : "Bình thường"}</td>`;
     tbody.appendChild(tr);
   });
 }

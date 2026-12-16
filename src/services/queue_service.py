@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import sqlite3
 import threading
 from typing import Any
@@ -1286,22 +1287,32 @@ def _build_contributing_factors(
 ) -> list[dict[str, Any]]:
     src_ts = str(raw_row.get("feature_event_time") or entry.get("t0_time") or "")
     factors: list[dict[str, Any]] = []
+    seen_features: set[str] = set()
 
     for r_text in list(entry.get("reasons") or []):
         if len(factors) >= 3:
             break
-        if str(r_text).startswith("[TIER 0]"):
-            if "Thay the khan cap" in str(r_text):
+        r_str = str(r_text)
+        if r_str.startswith("[TIER 0]"):
+            r_low = r_str.lower()
+            if (
+                "thay thế khẩn cấp" in r_low
+                or "thay the khan cap" in r_low
+                or "urgent replacement" in r_low
+            ):
                 feat = "is_urgent_replacement"
                 pval = str(raw_row.get("is_urgent_replacement") or "Urgent").strip()
             else:
                 feat = "contract_due_date"
                 pval = str(raw_row.get("contract_due_date") or "N/A").strip()
+            if feat in seen_features:
+                continue
+            seen_features.add(feat)
             factors.append(
                 {
                     "feature": feat,
                     "permitted_value": pval,
-                    "factor": str(r_text),
+                    "factor": r_str,
                     "source_timestamp": src_ts,
                 }
             )
@@ -1310,6 +1321,9 @@ def _build_contributing_factors(
         if len(factors) >= 3:
             break
         feat = str(tc.get("feature") or tc.get("factor") or "")
+        if feat in seen_features:
+            continue
+        seen_features.add(feat)
         pval = tc.get("permitted_value")
         pval_str = str(pval).strip() if pval is not None and str(pval).strip() != "" else "N/A"
         factors.append(
@@ -1354,6 +1368,7 @@ def _format_workspace_item(
     is_overridden = enq_id in overridden_enquiries
     reasons = list(entry.get("reasons") or [])[:3] if include_explanations else []
     contributing_factors = _build_contributing_factors(entry, raw_row) if include_explanations else []
+    score_breakdown = list(entry.get("score_breakdown") or []) if include_explanations else []
     return {
         "enquiry_id": enq_id,
         "account_key": acct_key,
@@ -1378,6 +1393,7 @@ def _format_workspace_item(
         "rules_override": is_overridden,
         "reasons": reasons,
         "contributing_factors": contributing_factors,
+        "score_breakdown": score_breakdown,
         "explanations_redacted": not include_explanations,
         "disclaimer": CAUSAL_DISCLAIMER,
         "non_causal_disclaimer": "Điểm ưu tiên chỉ mang tính hỗ trợ sắp xếp, không phải xác suất thắng đơn hay quan hệ nhân quả.",
@@ -1386,23 +1402,27 @@ def _format_workspace_item(
 
 
 def _filter_by_vn_query(items: list[dict[str, Any]], query_text: str) -> list[dict[str, Any]]:
-    needle = strip_vietnamese_diacritics(query_text)
+    needle = strip_vietnamese_diacritics(query_text).strip()
     if not needle:
         return items
+    compact_needle = needle.replace(" ", "")
+    reason_pattern = re.compile(rf"(?<!\w){re.escape(needle)}(?!\w)")
     matched = []
     for item in items:
-        haystack = " ".join(
+        id_haystack = " ".join(
             [
                 str(item.get("enquiry_id") or ""),
                 str(item.get("account_key") or ""),
                 str(item.get("product_family") or ""),
-                " ".join(item.get("reasons") or []),
             ]
         )
-        normalized_hay = strip_vietnamese_diacritics(haystack).replace("_", " ")
-        compact_hay = normalized_hay.replace(" ", "")
-        compact_needle = needle.replace(" ", "")
-        if needle in normalized_hay or (compact_needle and compact_needle in compact_hay):
+        normalized_ids = strip_vietnamese_diacritics(id_haystack).replace("_", " ")
+        compact_ids = normalized_ids.replace(" ", "")
+        if needle in normalized_ids or (compact_needle and compact_needle in compact_ids):
+            matched.append(item)
+            continue
+        normalized_reasons = strip_vietnamese_diacritics(" ".join(item.get("reasons") or [])).replace("_", " ")
+        if reason_pattern.search(normalized_reasons):
             matched.append(item)
     return matched
 

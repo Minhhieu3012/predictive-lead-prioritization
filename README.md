@@ -13,34 +13,7 @@ Hệ thống hỗ trợ điều phối và xếp hạng ưu tiên yêu cầu h�
 
 ## 1. Kiến trúc Luồng Dữ liệu, Rules-First & Nhánh ML (RFP Annex A Figures 1–3)
 
-```text
-  [1. Daily UTF-8 CSV Exports]
-   ├── enquiries_snapshot.csv (22 cột, strip 3 cột *_DO_NOT_USE -> 19 cột sạch)
-   └── outcome_events.csv     (14 cột — TÁCH BIỆT HOÀN TOÀN khỏi production scoring)
-               │
-               ▼
-  [2. Ingest, Quarantine & Dedup] (src/ingest/)
-   ├── csv_validator.py       -> Kiểm tra schema/manifest/watermark, cưỡng chế Rubric 3/3 + 60d trên CSV ingest, tách data/quarantine/
-   ├── deduplicator.py        -> Gộp trùng (account_key, product_family) + lưu bền vững quyết định Data Steward -> clean_enquiries & merge_audit_log
-   └── outcome_maturity.py    -> Nhãn chín 60 ngày, đóng sớm/mở lại & hiệu chỉnh có phiên bản (DAT 03–05)
-               │
-       ┌───────┴───────────────────────────────────────────┐
-       ▼                                                   ▼
-  [3A. Production Path — RULES-FIRST (Mặc định)]      [3B. Conditional ML Track (Chỉ mở sau Gate G1)]
-   ├── src/rules/rules_engine.py (RULE_VERSION)        ├── src/features/pre_t0_store.py (chống rò rỉ hậu t0)
-   ├── src/services/queue_service.py                   ├── src/models/train_candidates.py (LogReg/Tree, lọc recorded_at/event_time <= cutoff, model_artifact.json + SHA-256)
-   │    • Công suất K + 10% Exploration (carry)        ├── src/models/explainer.py (Top-3 yếu tố phi nhân quả)
-   │    • Quá hạn 2BD toàn cohort + ánh xạ owner thực  ├── src/evaluation/ (Dual-Baseline Gate G1: CURRENT_LAWFUL_FIFO vs RULES_BASELINE, Dual Bootstrap)
-   │    • Khóa dữ liệu cũ > 24h (HOLD_STALE_DATA)      └── src/models/shadow_runner.py (SHADOW_ONLY, chặn FAILED_PARTIAL)
-   └── src/models/serving_router.py ◄──────────────────────┘ (Hỗ trợ live PREDICTIVE_ML sau khi duyệt & xác minh SHA-256; khóa FALLBACK_RULES_BASELINE khi SYNTHETIC/drift/lỗi)
-               │
-               ▼
-  [4. Authorized Staff Workspace & Governance] (src/api/, src/security/, frontend/, scripts/ops/)
-   ├── RBAC 5 vai trò (SEC 01) + Tối đa 5 phiên (HTTP 429) + Tách 4 hành động Workspace + Xuất hàng đợi phân quyền (GET /api/v1/workspace/export)
-   ├── Sidecar Restriction Journal (restriction_journal.py) + Chặn khẩn cấp (USR 07 / OPS 05) + Khóa sự cố 4 giờ (SEC 08) + Nhắc quyền liên hệ gốc CRM
-   ├── Điều phối hằng ngày (scripts/ops/run_daily_ops.py) + Giám sát OPS 06 (+10pp missingness, <90% coverage, mùa vụ/kênh, cấm auto-retrain)
-   └── Rà soát proxy SEC 05 + Pilot 20BD theo account_key (PLPT-57) + Sao lưu/Replay 35 ngày (OPS 07) + Portable Exit (OPS 08)
-```
+![Kiến trúc Luồng Dữ liệu, Rules-First & Nhánh ML SongNhat AI-02 (RFP Annex A Figures 1–3)](docs/assets/architecture_rfp_annex_a.jpg)
 
 > **Nguyên tắc bất biến (Part 6 & Annex A):** Production scoring **tuyệt đối không** đọc bảng `raw_outcomes` làm đặc trưng; thứ hạng ưu tiên là tương quan thẩm định lịch sử, **không** phải xác suất thắng đơn nhân quả và **không** tự động liên hệ, báo giá hay thay đổi CRM gốc.
 
@@ -78,6 +51,7 @@ predictive-lead-prioritization/
 │   └── songnhat.db                         # SQLite DB WAL sinh tự động (ignored by Git)
 ├── docs/                                   # Hồ sơ quản trị & bàn giao bám sát DEL 01 – DEL 06
 │   ├── README.md                           # Tổng mục lục phân tầng 4 nhóm tài liệu RFP
+│   ├── assets/                             # Hình minh họa kiến trúc (architecture_rfp_annex_a.jpg)
 │   ├── discovery/                          # Gói bàn giao DEL 01 (Sprint 1: us_01–us_05 & phụ lục G0)
 │   │   ├── del_01_go_addendum.md           # Named Owners, 6 bảng DAT 08, nút thắt G0, 3 tuyến Annex E & TCO VAT
 │   │   ├── us_01_dinh_nghia_thoi_gian_va_cong_suat.md
